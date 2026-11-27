@@ -1,7 +1,9 @@
 import Foundation
 import CloudKit
 import CryptoKit
-#if targetEnvironment(simulator)
+#if os(macOS)
+import Security
+#elseif targetEnvironment(simulator)
 import MachO
 #endif
 
@@ -14,7 +16,16 @@ actor LibraryCloud {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         return configured?.isEmpty == false ? configured! : "iCloud.com.capyinput.keyboard"
     }()
-    #if targetEnvironment(simulator)
+    #if os(macOS)
+    // Unprovisioned/ad-hoc macOS builds (`CODE_SIGNING_ALLOWED=NO`) carry no CloudKit
+    // entitlements, and `CKContainer(identifier:)` traps (`SIGTRAP`) when unentitled.
+    static let hasMacCloudEntitlement: Bool = {
+        guard let task = SecTaskCreateFromSelf(nil) else { return false }
+        let services = SecTaskCopyValueForEntitlement(task, "com.apple.developer.icloud-services" as CFString, nil) as? [String]
+        let containers = SecTaskCopyValueForEntitlement(task, "com.apple.developer.icloud-container-identifiers" as CFString, nil) as? [String]
+        return services?.contains("CloudKit") == true && containers?.contains(containerIdentifier) == true
+    }()
+    #elseif targetEnvironment(simulator)
     // Simulator executables carry their effective entitlements in this Mach-O section.
     // CKContainer traps before it can return an error when the service is missing.
     static let hasSimulatorCloudEntitlement: Bool = {
@@ -110,7 +121,9 @@ actor LibraryCloud {
         guard active.insert(key).inserted else { throw AppError(L10n.icloudSyncIsAlreadyRunning) }
         defer { active.remove(key) }
         Self.settings.set(Date.now.timeIntervalSince1970, forKey: "cloud-attempt-" + collection.rawValue)
-        #if targetEnvironment(simulator)
+        #if os(macOS)
+        guard Self.hasMacCloudEntitlement else { throw AppError(L10n.errorCloudUnavailable) }
+        #elseif targetEnvironment(simulator)
         guard Self.hasSimulatorCloudEntitlement else { throw AppError(L10n.errorCloudUnavailable) }
         #endif
         let container = CKContainer(identifier: Self.containerIdentifier)
