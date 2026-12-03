@@ -91,6 +91,9 @@ ENTITLEMENTS
       lipo -thin arm64 "$bin" -output "$bin.arm64" && mv "$bin.arm64" "$bin"
     fi
   done < <(find "$app/Contents/Frameworks" -type f -perm +111 -print0 2>/dev/null)
+  if [[ -f "$app/Contents/Frameworks/CapyModelsIPC.dylib" ]]; then
+    codesign --force --options runtime --timestamp --sign "$sign_identity" "$app/Contents/Frameworks/CapyModelsIPC.dylib"
+  fi
   if [[ -d "$app/Contents/Frameworks/RimeDynamic.framework" ]]; then
     codesign --force --deep --options runtime --timestamp --sign "$sign_identity" "$app/Contents/Frameworks/RimeDynamic.framework"
   fi

@@ -1,0 +1,419 @@
+-- Capy Companion Models
+-- Connects stock Rime/Squirrel to capy-companion's native Context Reranker
+-- and 26-Key Typo & Abbreviation Recovery models over a timeout-bounded local socket.
+local M = {}
+
+local US = string.char(31)
+local RS = string.char(30)
+local CONTEXT_TTL_SEC = 30
+local MAX_BUFFER = 8
+local PROPOSE_TIMEOUT_MS = 30
+local EVAL_TIMEOUT_MS = 80
+
+local shared_before_text = ""
+local shared_before_time = 0
+
+local function is_han(cp)
+  return cp >= 0x3400 and cp <= 0x9FFF
+end
+
+local function trailing_han(text, limit)
+  if not text or text == "" then return "" end
+  local cps = {}
+  local ok = pcall(function()
+    for _, cp in utf8.codes(text) do
+      cps[#cps + 1] = cp
+    end
+  end)
+  if not ok or #cps == 0 then return "" end
+  local out = {}
+  for i = #cps, 1, -1 do
+    if not is_han(cps[i]) then break end
+    out[#out + 1] = utf8.char(cps[i])
+    if #out >= limit then break end
+  end
+  if #out == 0 then return "" end
+  local rev = {}
+  for i = #out, 1, -1 do
+    rev[#rev + 1] = out[i]
+  end
+  return table.concat(rev)
+end
+
+local function sanitize(s)
+  if not s then return "" end
+  return (s:gsub("[\t\r\n" .. RS .. US .. "]", ""))
+end
+
+local function load_ipc()
+  local dir = rime_api and rime_api.get_user_data_dir and rime_api.get_user_data_dir()
+  if not dir or dir == "" then return nil end
+  local path = dir .. "/lua/capy_ipc.so"
+  local loader = package and package.loadlib and package.loadlib(path, "luaopen_capy_ipc")
+  if not loader then return nil end
+  local ok, mod = pcall(loader)
+  if ok and type(mod) == "table" and type(mod.request) == "function" then
+    return mod
+  end
+  return nil
+end
+
+local function detect_recovery_mode(schema)
+  if not schema then return nil end
+  local id = (schema.schema_id or ""):lower()
+  if id:find("flypy", 1, true) then
+    return 1
+  end
+  if id:find("wubi", 1, true) or id:find("cangjie", 1, true) or id:find("stroke", 1, true)
+      or id:find("bopomofo", 1, true) or id:find("terra", 1, true) or id:find("jyutping", 1, true)
+      or id:find("double_pinyin", 1, true) then
+    return nil
+  end
+
+  local cfg = schema.config
+  if cfg then
+    local algebra = cfg:get_list("speller/algebra")
+    if algebra then
+      local has_sh_u = false
+      local has_iu_q = false
+      local other_double = false
+      for i = 0, algebra.size - 1 do
+        local item = algebra:get_value_at(i)
+        local rule = item and item.value or ""
+        if rule == "xform/Ⅲ//" then
+          return 1
+        elseif rule == "xform/Ⅰ//" then
+          return 0
+        elseif rule:find("xform/[ⅡⅣⅤⅥⅦⅧⅨⅩⅪⅫ]//") then
+          other_double = true
+        elseif rule:find("^xform/%^sh/U/") or rule:find("^xform/%^sh/Ⓤ/") then
+          has_sh_u = true
+        elseif rule:find("^xform/iu%$/Q/") or rule:find("xform/iu%(.*%)/Ⓠ") then
+          has_iu_q = true
+        elseif rule:find("^xform/%^sh/[A-Z]/") then
+          other_double = true
+        end
+      end
+      if has_sh_u and has_iu_q then return 1 end
+      if other_double then return nil end
+    end
+  end
+  return 0
+end
+
+local function read_flags(env)
+  local file = io.open(env.enabled_path, "r")
+  if not file then return false, false end
+  local line = file:read("*l")
+  file:close()
+  if not line then return false, false end
+  local ctx_flag, rec_flag = line:match("^([01])\t([01])")
+  return ctx_flag == "1", rec_flag == "1"
+end
+
+local function split_tabs(line)
+  local fields = {}
+  local pos = 1
+  while true do
+    local idx = line:find("\t", pos, true)
+    if not idx then
+      fields[#fields + 1] = line:sub(pos)
+      break
+    end
+    fields[#fields + 1] = line:sub(pos, idx - 1)
+    pos = idx + 1
+  end
+  return fields
+end
+
+local function collect_before(env, ctx, seg)
+  local base = ""
+  local now = os.time()
+  if shared_before_text ~= "" and (now - shared_before_time) <= CONTEXT_TTL_SEC then
+    base = shared_before_text
+  end
+  local confirmed = {}
+  if seg and seg.start > 0 and ctx and ctx.composition then
+    local segmentation = ctx.composition:toSegmentation()
+    if segmentation then
+      for _, prev in ipairs(segmentation:get_segments()) do
+        if prev._end <= seg.start then
+          local cand = prev:get_selected_candidate()
+          if cand and cand.text and cand.text ~= "" then
+            confirmed[#confirmed + 1] = cand.text
+          end
+        end
+      end
+    end
+  end
+  if #confirmed > 0 then
+    return trailing_han(base .. table.concat(confirmed), 8)
+  end
+  return base
+end
+
+local function query_previews(env, codes)
+  local tr = env.script_translator
+  if not tr or #codes == 0 then return nil end
+  local groups = {}
+  for _, code in ipairs(codes) do
+    local probe = Segment(0, #code)
+    probe.tags = Set({"abc"})
+    local ok, translation = pcall(tr.query, tr, code, probe)
+    local titles = { sanitize(code) }
+    if ok and translation then
+      local seen = {}
+      local count = 0
+      for cand in translation:iter() do
+        if cand._end == #code then
+          local text = sanitize(cand.text)
+          if text ~= "" and not seen[text] then
+            seen[text] = true
+            count = count + 1
+            titles[#titles + 1] = text
+            if count >= 3 then break end
+          end
+        end
+      end
+    end
+    groups[#groups + 1] = table.concat(titles, RS)
+  end
+  return table.concat(groups, US)
+end
+
+local function is_traditional(ctx)
+  return ctx:get_option("traditionalization")
+      or ctx:get_option("zh_hant")
+      or ctx:get_option("zh_hant_tw")
+      or ctx:get_option("s2t")
+      or ctx:get_option("s2tw")
+      or ctx:get_option("s2hk")
+end
+
+function M.init(env)
+  local base = (os.getenv("HOME") or "") .. "/Library/Caches/CapyModels"
+  env.enabled_path = base .. "/enabled"
+  env.socket_path = base .. "/ipc.sock"
+  env.ipc = load_ipc()
+  env.recovery_mode = detect_recovery_mode(env.engine.schema)
+
+  if Component and Component.Translator then
+    local ok, tr = pcall(Component.Translator, env.engine, "translator", "script_translator")
+    if ok and tr then
+      pcall(tr.set_memorize_callback, tr, function() return false end)
+      env.script_translator = tr
+    end
+  end
+
+  local ctx = env.engine.context
+  env.commit_conn = ctx.commit_notifier:connect(function(context)
+    local text = context:get_commit_text() or ""
+    if text == "" then return end
+    local now = os.time()
+    local prefix = (now - shared_before_time) <= CONTEXT_TTL_SEC and shared_before_text or ""
+    shared_before_text = trailing_han(prefix .. text, 8)
+    shared_before_time = now
+  end)
+  env.option_conn = ctx.option_update_notifier:connect(function(context, name)
+    if name == "ascii_mode" and context:get_option("ascii_mode") then
+      shared_before_text = ""
+      shared_before_time = 0
+    end
+  end)
+end
+
+function M.fini(env)
+  if env.commit_conn then
+    env.commit_conn:disconnect()
+    env.commit_conn = nil
+  end
+  if env.option_conn then
+    env.option_conn:disconnect()
+    env.option_conn = nil
+  end
+  if env.ipc and env.ipc.close then
+    pcall(env.ipc.close)
+  end
+end
+
+local function make_candidate_reader(input)
+  local iterator, state, control = input:iter()
+  local exhausted = false
+  return function()
+    if exhausted then return nil end
+    local cand = iterator(state, control)
+    control = cand
+    if not cand then exhausted = true end
+    return cand
+  end
+end
+
+local function drain_remaining(next_candidate, yielded)
+  while true do
+    local cand = next_candidate()
+    if not cand then break end
+    if not yielded or not yielded[cand.text] then
+      yield(cand)
+    end
+  end
+end
+
+local function passthrough(input)
+  for cand in input:iter() do
+    yield(cand)
+  end
+end
+
+function M.func(input, env)
+  local ctx_on, rec_on = read_flags(env)
+  if not ctx_on and not rec_on then
+    return passthrough(input)
+  end
+  if not env.ipc then
+    env.ipc = load_ipc()
+    if not env.ipc then return passthrough(input) end
+  end
+
+  local ctx = env.engine.context
+  if not ctx or ctx:get_option("ascii_mode") or is_traditional(ctx) then
+    return passthrough(input)
+  end
+  local comp = ctx.composition
+  if not comp or comp:empty() then
+    return passthrough(input)
+  end
+  local seg = comp:back()
+  if not seg or not seg:has_tag("abc") then
+    return passthrough(input)
+  end
+
+  local raw = (ctx.input or ""):sub(seg.start + 1, seg._end)
+  local xiaohe = env.recovery_mode
+  local can_recover = rec_on and xiaohe ~= nil and env.script_translator ~= nil
+      and #raw >= 3 and #raw <= 64 and raw:match("^[a-z]+$") ~= nil
+
+  local before = ctx_on and collect_before(env, ctx, seg) or ""
+
+  -- Buffer only the leading window of candidates; stream the tail lazily.
+  local next_candidate = make_candidate_reader(input)
+  local buffered = {}
+  local native_titles = {}
+  for _ = 1, MAX_BUFFER do
+    local cand = next_candidate()
+    if not cand then break end
+    buffered[#buffered + 1] = cand
+    native_titles[#native_titles + 1] = sanitize(cand.text)
+  end
+  if #buffered == 0 then return end
+
+  local full_segment_lead = buffered[1].start == seg.start and buffered[1]._end == seg._end
+  local want_context = ctx_on and before ~= "" and full_segment_lead and #buffered >= 2
+
+  -- Round-trip 1: ask native key recovery whether this spelling has shortlisted alternatives.
+  local preview_payload = ""
+  if can_recover then
+    local prop_req = "P\t" .. tostring(xiaohe) .. "\t" .. raw .. "\n"
+    local prop_resp = env.ipc.request(env.socket_path, prop_req, PROPOSE_TIMEOUT_MS)
+    if prop_resp and prop_resp:sub(1, 3) == "OK\t" then
+      local fields = split_tabs(prop_resp)
+      local codes = {}
+      for i = 2, #fields do
+        if fields[i] ~= "" then codes[#codes + 1] = fields[i] end
+      end
+      if #codes > 0 then
+        preview_payload = query_previews(env, codes) or ""
+      end
+    end
+  end
+
+  if not want_context and preview_payload == "" then
+    for _, cand in ipairs(buffered) do yield(cand) end
+    drain_remaining(next_candidate, nil)
+    return
+  end
+
+  -- Round-trip 2: combined recovery ranking + contextual reranking.
+  local eval_xiaohe = xiaohe or 0
+  local eval_before = want_context and before or ""
+  local eval_req = table.concat({
+    "E",
+    tostring(eval_xiaohe),
+    sanitize(raw),
+    sanitize(eval_before),
+    table.concat(native_titles, US),
+    preview_payload,
+  }, "\t") .. "\n"
+
+  local eval_resp = env.ipc.request(env.socket_path, eval_req, EVAL_TIMEOUT_MS)
+  if not eval_resp or eval_resp:sub(1, 3) ~= "OK\t" then
+    for _, cand in ipairs(buffered) do yield(cand) end
+    drain_remaining(next_candidate, nil)
+    return
+  end
+
+  local fields = split_tabs(eval_resp)
+  local promote_native = tonumber(fields[2]) or 0
+  local promote_rec_title = fields[3] or ""
+  local promote_rec_code = fields[4] or ""
+  local extras_raw = fields[5] or ""
+
+  local extras = {}
+  if extras_raw ~= "" then
+    for item in extras_raw:gmatch("[^" .. US .. "]+") do
+      local title, code = item:match("^([^" .. RS .. "]+)" .. RS .. "(.*)$")
+      if title and title ~= "" then
+        extras[#extras + 1] = { title = title, code = code or "" }
+      end
+    end
+  end
+
+  if promote_native == 0 and promote_rec_title == "" and #extras == 0 then
+    for _, cand in ipairs(buffered) do yield(cand) end
+    drain_remaining(next_candidate, nil)
+    return
+  end
+
+  local yielded = {}
+  local function emit_recovery(title, code)
+    if title == "" or yielded[title] then return end
+    yielded[title] = true
+    local cand = Candidate("capy_recovery", seg.start, seg._end, title, "")
+    cand.preedit = buffered[1].preedit
+    yield(cand)
+  end
+
+  local function emit_native(cand)
+    if not cand or yielded[cand.text] then return end
+    yielded[cand.text] = true
+    yield(cand)
+  end
+
+  -- 1. Promoted recovery candidate (when key recovery wins Stage-3 gate).
+  if promote_rec_title ~= "" then
+    emit_recovery(promote_rec_title, promote_rec_code)
+  end
+
+  -- 2. Context-reranked native winner (when context teacher promotes a same-length candidate).
+  if promote_native >= 2 and promote_native <= #buffered then
+    local winner = buffered[promote_native]
+    if winner.start == seg.start and winner._end == seg._end then
+      emit_native(winner)
+    end
+  end
+
+  -- 3. Native leader (if not already emitted).
+  emit_native(buffered[1])
+
+  -- 4. Extra recovery candidates right behind the leader.
+  for _, offer in ipairs(extras) do
+    emit_recovery(offer.title, offer.code)
+  end
+
+  -- 5. Remaining buffered native candidates, then stream the rest untouched.
+  for i = 2, #buffered do
+    emit_native(buffered[i])
+  end
+  drain_remaining(next_candidate, yielded)
+end
+
+return M

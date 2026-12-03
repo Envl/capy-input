@@ -70,6 +70,7 @@ enum L10n {
     static var cloudRevisionSizeLimit: String { text("cloudRevisionSizeLimit", "This library is too large for one iCloud revision. Export or remove unused resources.") }
     static var collapseCandidates: String { text("collapseCandidates", "Collapse candidates") }
     static var confirm: String { text("confirm", "Confirm") }
+    static var contextReranking: String { text("contextReranking", "Context-aware candidate reranking") }
     static var continueKey: String { text("continueKey", "continue") }
     static var copied: String { text("copied", "Copied") }
     static var copyShareCode: String { text("copyShareCode", "Copy code") }
@@ -340,9 +341,6 @@ enum L10n {
     static var modelIceExtraShort: String { text("modelIceExtraShort", "Extra Dictionary") }
     static var modelIceExtraSubtitle: String { text("modelIceExtraSubtitle", "Extends the built-in dictionary with 980,000+ extra phrases and terms.") }
     static var modelIceExtraTitle: String { text("modelIceExtraTitle", "Extra Dictionary") }
-    static var modelIceShort: String { text("modelIceShort", "rime-ice") }
-    static var modelIceSubtitle: String { text("modelIceSubtitle", "Fast, lightweight offline dictionary bundled with the app.") }
-    static var modelIceTitle: String { text("modelIceTitle", "rime-ice") }
     static func modelInstalledSize(_ value: String) -> String {
         String(format: text("modelInstalledSize", "Installed: %@"), locale: InterfaceLanguage.currentLocale, value)
     }
@@ -352,6 +350,10 @@ enum L10n {
     static var modelWanxiangShort: String { text("modelWanxiangShort", "Wanxiang") }
     static var modelWanxiangSubtitle: String { text("modelWanxiangSubtitle", "Wanxiang dictionary with LTS language model for higher sentence accuracy.") }
     static var modelWanxiangTitle: String { text("modelWanxiangTitle", "Wanxiang + LTS Model") }
+    static var modelsNeedSquirrel: String { text("modelsNeedSquirrel", "Install Squirrel with Lua support and deploy at least one schema first.") }
+    static func modelsPatchConflict(_ value: String) -> String {
+        String(format: text("modelsPatchConflict", "Capy model setup conflicts with your existing configuration in %@."), locale: InterfaceLanguage.currentLocale, value)
+    }
     static var needsAttention: String { text("needsAttention", "Needs attention") }
     static var needsFixing: String { text("needsFixing", "Needs fixing") }
     static var nextKey: String { text("nextKey", "next") }
@@ -444,7 +446,6 @@ enum L10n {
     static var removeIceExtraMessage: String { text("removeIceExtraMessage", "Removing Extra Dictionary frees storage and switches back to the built-in dictionary.") }
     static var removeIceExtraTitle: String { text("removeIceExtraTitle", "Remove Extra Dictionary?") }
     static var removeModel: String { text("removeModel", "Remove") }
-    static var removeWanxiangMessage: String { text("removeWanxiangMessage", "Removing Wanxiang frees storage and switches back to the built-in rime-ice dictionary.") }
     static var removeWanxiangTitle: String { text("removeWanxiangTitle", "Remove Wanxiang Model?") }
     static var requestPastePermission: String { text("requestPastePermission", "If this option is missing, return to history and tap Refresh to request paste permission.") }
     static func resolveSnapshotConflict(_ value: String) -> String {
@@ -530,6 +531,7 @@ enum L10n {
     static var travelPlaces: String { text("travelPlaces", "Travel & Places") }
     static var tryTapToFeel: String { text("tryTapToFeel", "Try tap to feel it") }
     static var tryTheKeyboard: String { text("tryTheKeyboard", "Try the keyboard") }
+    static var typoRecovery: String { text("typoRecovery", "26-key typo & abbreviation recovery") }
     static func unsafeResourcePath(_ value: String) -> String {
         String(format: text("unsafeResourcePath", "Cannot use linked or unsafe path: %@"), locale: InterfaceLanguage.currentLocale, value)
     }

@@ -1,0 +1,3 @@
+Chinese 26-key spelling and abbreviation recovery tables.
+- Syllable transition counts and character trigram counts derived from LCCC-base (THU-COAI / CDial-GPT, MIT License): https://github.com/thu-coai/CDial-GPT
+- Character reading and heteronym tables derived from Unihan / pypinyin (mozillazg/python-pinyin, MIT License): https://github.com/mozillazg/python-pinyin

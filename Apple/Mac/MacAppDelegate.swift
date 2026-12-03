@@ -13,12 +13,14 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
         MacDictionarySync.shared.start()
         ScreenWordSuggestions.shared.start()
         RimeAutoSwitch.shared.start()
+        CapyModelsService.shared.start()
         _ = AppUpdater.shared
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         ScreenWordSuggestions.shared.disarm()
         RimeAutoSwitch.shared.disarm()
+        CapyModelsService.shared.disarm()
     }
 
     static func setDockIconVisible(_ visible: Bool) {

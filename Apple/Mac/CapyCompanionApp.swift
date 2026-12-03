@@ -42,6 +42,7 @@ struct SettingsView: View {
     @FocusState private var credentialField: CredentialField?
     @ObservedObject private var screenWords = ScreenWordSuggestions.shared
     @ObservedObject private var autoSwitch = RimeAutoSwitch.shared
+    @ObservedObject private var models = CapyModelsService.shared
     @AppStorage(MacAppDelegate.showMenuBarIconKey) private var showMenuBarIcon = false
     @State private var loginStatus = SMAppService.mainApp.status
     @State private var loginError: String?
@@ -83,6 +84,17 @@ struct SettingsView: View {
                     if autoSwitch.isEnabled && autoSwitch.needsAccessibilityPermission {
                         Button(L10n.accessibilitySettings) { autoSwitch.openAccessibilitySettings() }
                     }
+                    Toggle(L10n.contextReranking, isOn: Binding(
+                        get: { models.contextRerankingEnabled },
+                        set: { models.setContextRerankingEnabled($0) }
+                    ))
+                    Toggle(L10n.typoRecovery, isOn: Binding(
+                        get: { models.typoRecoveryEnabled },
+                        set: { models.setTypoRecoveryEnabled($0) }
+                    ))
+                    .alert(L10n.cannotCompleteThisChange, isPresented: Binding(
+                        get: { models.error != nil }, set: { if !$0 { models.error = nil } }
+                    )) {} message: { Text(models.error ?? "") }
                 }
                 Section {
                     Toggle(L10n.showMenuBarIcon, isOn: $showMenuBarIcon)
