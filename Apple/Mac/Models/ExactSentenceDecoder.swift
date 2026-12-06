@@ -1,0 +1,76 @@
+import Foundation
+
+/// Owned by CapyModelsEngine. Native decode mutates KV caches, so calls stay on that actor.
+final class ExactSentenceDecoder {
+    private let model: OpaquePointer
+    private let lexicon: OpaquePointer
+    private let tokens: [String]
+    private let tokenIDs: [Unicode.Scalar: Int32]
+
+    init?(folder: URL) {
+        struct Vocabulary: Decodable { let tokens: [String] }
+        guard let data = try? Data(contentsOf: folder.appendingPathComponent("ContextTeacher.vocab.json")),
+              let vocabulary = try? JSONDecoder().decode(Vocabulary.self, from: data),
+              vocabulary.tokens.count == 12_288,
+              let model = capy_p2h1_open(folder.appendingPathComponent("PinyinDecoder.bin").path) else { return nil }
+        guard let lexicon = capy_p2h1_lexicon_open(folder.appendingPathComponent("PinyinDecoderLexicon.bin").path) else {
+            capy_p2h1_close(model)
+            return nil
+        }
+        self.model = model
+        self.lexicon = lexicon
+        tokens = vocabulary.tokens
+        var ids: [Unicode.Scalar: Int32] = [:]
+        for (index, token) in tokens.enumerated() where token.unicodeScalars.count == 1 {
+            if let scalar = token.unicodeScalars.first { ids[scalar] = Int32(index) }
+        }
+        tokenIDs = ids
+    }
+
+    deinit {
+        capy_p2h1_close(model)
+        capy_p2h1_lexicon_close(lexicon)
+    }
+
+    /// Lua sends one coverage marker per buffered candidate: partial (0), native
+    /// phrase/sentence (1), or a full-span custom entry with its own spelling (2).
+    func candidates(raw: String, xiaohe: Bool, before: String, nativeTitles: [String],
+                    coverage: Substring) -> (nativeRanks: [Int], sentence: String) {
+        guard coverage.count == nativeTitles.count, !coverage.isEmpty,
+              (4...64).contains(raw.utf8.count), raw.utf8.allSatisfy({ (97...122).contains($0) }),
+              !xiaohe || raw.utf8.count.isMultiple(of: 2) else { return ([], "") }
+        let mode: Int32 = xiaohe ? 1 : 0
+        var nativeRanks = [Int]()
+        for (index, entry) in zip(nativeTitles, coverage).enumerated() {
+            let (title, span) = entry
+            guard span == "1" || span == "2" else { continue }
+            if (span == "2" && index == 0) || preservesNative(title, raw: raw, mode: mode) {
+                nativeRanks.append(index + 1)
+            }
+        }
+        return (nativeRanks, best(raw: raw, mode: mode, before: before) ?? "")
+    }
+
+    private func preservesNative(_ title: String, raw: String, mode: Int32) -> Bool {
+        // Defer to Rime for literals, mixed text and names outside the model vocabulary.
+        guard !title.isEmpty, title.unicodeScalars.allSatisfy(ChineseInputContext.isHan) else { return true }
+        let ids = title.unicodeScalars.compactMap { tokenIDs[$0] }
+        guard ids.count == title.unicodeScalars.count else { return true }
+        return capy_p2h1_matches(lexicon, mode, raw, raw.utf8.count, ids, ids.count) == 1
+    }
+
+    private func best(raw: String, mode: Int32, before: String) -> String? {
+        let prefix: [Int32] = [2] + before.unicodeScalars.suffix(16).map { tokenIDs[$0] ?? 1 } + [12_288]
+        var best = CapyP2H1Hypothesis()
+        guard capy_p2h1_beam_decode(model, lexicon, mode, raw, raw.utf8.count, prefix, prefix.count,
+                                    4, 1, &best, 1, nil, nil) == 1,
+              (1...Int32(CAPY_P2H_MAX_HYP_LEN)).contains(best.len) else { return nil }
+        let result = withUnsafeBytes(of: best.tokens) { bytes in
+            bytes.bindMemory(to: Int32.self).prefix(Int(best.len)).compactMap { id -> String? in
+                tokens.indices.contains(Int(id)) ? tokens[Int(id)] : nil
+            }.joined()
+        }
+        guard result.unicodeScalars.count == best.len, result.unicodeScalars.allSatisfy(ChineseInputContext.isHan) else { return nil }
+        return result
+    }
+}

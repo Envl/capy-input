@@ -1,0 +1,44 @@
+{
+  "layers": 8,
+  "heads": 8,
+  "kv_heads": 2,
+  "head_dim": 64,
+  "width": 512,
+  "mlp_width": 1408,
+  "max_positions": 256,
+  "context_chars": 64,
+  "bos": 2,
+  "unk": 1,
+  "self_normalized": true,
+  "attribution": "Trained from scratch as CAPYLM62 (8L x 512d GQA 8Q/2KV RoPE RMSNorm SwiGLU-1408, 28.86M params) on 295M tokens of leak-free Classic + Modern 2025-2026 Chinese corpora (FineWeb2-HQ-Plus cmn_Hani, Zhihu QA, 2026 zhwiki, LCCC, Tatoeba, UD, CrossWOZ), then fine-tuned with V6 natural-prior listwise + policy margin + 3-Lab 2025-2026 Pure-BASE prefix-marginalized distillation (ERNIE-4.5-21B-A3B-Base-PT, Qwen3.5-35B-A3B-Base, ByteDance Seed-OSS-36B-Base), frozen-pretrain KL/L2 anchors, and exact per-row INT8 QAT + EMA.",
+  "license": "Apache-2.0",
+  "config": {
+    "vocab": 12288,
+    "n_layer": 8,
+    "n_head": 8,
+    "n_kv_head": 2,
+    "n_embd": 512,
+    "n_mlp": 1408,
+    "max_positions": 256,
+    "rope_theta": 10000.0,
+    "dropout": 0.0,
+    "swiglu": true,
+    "rmsnorm": true,
+    "self_normalized": true
+  },
+  "format": "CAPYLM62 native per-row INT8 QAT (8L x 512d GQA+RoPE+SwiGLU, L2-tiled Accelerate AMX + NEON, BATCH=32 NODES=256)",
+  "files": {
+    "ContextTeacher.LICENSE.txt": {
+      "bytes": 11358,
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    },
+    "ContextTeacher.bin": {
+      "bytes": 29116456,
+      "sha256": "e7fd039a0d42a41b35663621189dda8c44f953dc80d7df78dbf3249a2809119e"
+    },
+    "ContextTeacher.vocab.json": {
+      "bytes": 85613,
+      "sha256": "d7fb2e70de9f0c2c65b822a8fbf604655bfef6d0dcd8f1975d73f1cd5ea7f038"
+    }
+  }
+}

@@ -1,0 +1,62 @@
+{
+  "format": "CAPYP2H3 (CAPYP2H1 v3 binary, 7-mode) per-row INT8 QAT (4L x 384d Bidirectional Key Encoder + 6L x 384d Causal Cross-Attn Hanzi Decoder, GQA 6Q/2KV head=64, RoPE, RMSNorm, SwiGLU-1024, self-normalized sparse NEON constrained Modes 0-3 + AMX-batched unconstrained typo-tolerant Modes 4-6)",
+  "params": 22850000,
+  "enc_layers": 4,
+  "dec_layers": 6,
+  "width": 384,
+  "kv_width": 128,
+  "head_dim": 64,
+  "mlp_width": 1024,
+  "key_vocab": 48,
+  "dec_vocab": 12292,
+  "self_normalized": true,
+  "layouts": [
+    "full",
+    "flypy",
+    "double_pinyin",
+    "double_pinyin_mspy",
+    "double_pinyin_abc",
+    "double_pinyin_pyjj",
+    "double_pinyin_st",
+    "t9",
+    "full_abbr",
+    "noisy_full",
+    "noisy_flypy",
+    "noisy_t9"
+  ],
+  "training": "Two-stage warm-start from CAPYP2H3 (da606180...): Stage 1 (20261206T090500Z-t9-dynamic-ce-unfrozen, ema_3000) unfroze encoder+decoder INT8 QAT for 3,000 steps x batch 128 dynamic fresh-typo CE across all 7 modes with mild selective KL (1.0 clean / 0.25 noisy) + 0.4 self-norm z^2 on Colab L4; Stage 2 (20261206T095500Z-t9-ce3k-contrastive-shipped-kl, ema_2048) mined 15,312 zero-overlap Top-2..4 near-miss & Top-1 retention beam pairs and ran 2,048 steps x batch 32 on dec_blocks[-2:] with exact C-matched softplus margin loss + hybrid KL (shipped on Modes 0-5, 0.5*shipped+0.5*ema_3000 on Mode 6), improving contextual logZ RMS 0.3422 -> 0.3335.",
+  "sealed_test_2026_contextual_solo": {
+    "context_full_400": "67.25% vs 66.25% (+1.00 pp, +11/-7, Top-4 82.00%)",
+    "context_flypy_400": "66.75% vs 67.00% (-0.25 pp, +10/-11, Top-4 81.75%)",
+    "context_t9_400": "54.00% vs 54.00% (0.00 pp, +17/-17, Top-4 70.00%)",
+    "context_noisy_t9_400": "19.25% vs 18.25% (+1.00 pp, +10/-6, Top-4 29.00%)"
+  },
+  "sealed_test_2026_articles_solo": {
+    "unseen_2026_web_news_1608": "+11 net (+36/-25) vs da606180... (news_noisy_t9 +6.10 pp +5/-0, web_t9 +1.56 pp +10/-5, web_full +0.62 pp, web_noisy_t9 +0.31 pp)"
+  },
+  "sealed_test_2026_clean": {
+    "modern_full_gated": "69.75% (+43/-2, solo 53.50% +0.50 pp, Top-4 71.25%, chr 90.67% solo / 94.68% gated)",
+    "modern_flypy_gated": "70.50% (+45/-2, solo 53.75% +0.25 pp, Top-4 71.50%, chr 90.74% solo / 94.86% gated)",
+    "modern_t9_gated": "50.25% (+50/-3, solo 31.75%, chr 80.45% solo / 86.47% gated)",
+    "modern_mixed_jianpin_mode3": "25.75% (+24/-0, chr 72.82%)",
+    "modern_fuzzy_pinyin_mode3": "50.50% (+125/-1, solo 40.75%, Top-4 45.25%, chr 89.60%)",
+    "chat_short_t9_gated": "49.75% (+46/-6, solo 42.75% +0.75 pp beats Rime, Top-4 60.25%, chr 79.89% solo)",
+    "chat_mixed_jianpin_mode3": "31.00% (+23/-3, solo 24.00%, Top-4 32.25%, chr 72.52%)"
+  },
+  "sealed_test_2026_noisy_typos": {
+    "modern_noisy_full_1_2_typos_mode4": "38.75% vs Rime 1.00% (+152/-1, solo 35.50% +1.75 pp, Top-4 47.00%, chr 80.00%)",
+    "modern_noisy_flypy_1_typo_mode5": "35.00% vs Rime 1.00% (+136/-0, solo 33.00% 0.00 pp, Top-4 48.50%, chr 82.62%)",
+    "modern_noisy_t9_1_typo_mode6": "21.25% vs Rime 0.75% (+82/-0, solo 17.50% +0.50 pp, Top-4 25.50%, chr 68.04%)",
+    "chat_noisy_full_1_2_typos_mode4": "41.00% gated (+2.75 pp) / 42.00% solo (+0.50 pp) vs Rime 2.50% (+155/-1, Top-4 61.50%, chr 81.51%)"
+  },
+  "files": {
+    "PinyinDecoder.bin": {
+      "bytes": 23186000,
+      "sha256": "c24b95e413ea22196a15adc337a92360fa6ffedac6b68703050bde9c1ac90c9a"
+    },
+    "PinyinDecoderLexicon.bin": {
+      "bytes": 177912,
+      "sha256": "35bd48de7c23cac8575dcba00f99cae153f725558f29a61600cc6741e67f0024"
+    }
+  }
+}

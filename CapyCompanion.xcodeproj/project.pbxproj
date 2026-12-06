@@ -13,6 +13,7 @@
 		077A69DB17C83085F0CC0899 /* Secret.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7D6C1712949BAD2C4EF8CFD /* Secret.swift */; };
 		09DD9DBFE17CBD856C090AEE /* InterfaceLanguage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 827F29A4F3F3BA1034E7B2F3 /* InterfaceLanguage.swift */; };
 		0D54F259C851A51D65B70AC7 /* RimeInstallation.swift in Sources */ = {isa = PBXBuildFile; fileRef = B565C1E143D7D7C10A9034EA /* RimeInstallation.swift */; };
+		150D6822AB82E3664DD27178 /* ExactSentenceDecoder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 06FC7CBDC7D132639C5D5C11 /* ExactSentenceDecoder.swift */; };
 		20040BD0A1617D68C9282647 /* MacDictionarySync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 089E9F6A1B9E135802D5FA76 /* MacDictionarySync.swift */; };
 		27175E59CB42F6F0D60A7A34 /* RimeAutoSwitch.swift in Sources */ = {isa = PBXBuildFile; fileRef = D79DF08135D022820724400C /* RimeAutoSwitch.swift */; };
 		28F123305ED928A574BE09A0 /* CapyModelsSetup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9ED70A77C87DDB227EDB326B /* CapyModelsSetup.swift */; };
@@ -29,7 +30,6 @@
 		6E8F6381BEFA2FCD90E1E73C /* LibraryValidation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6043CAA9E254E4A5C78F6EF1 /* LibraryValidation.swift */; };
 		718858DFB706CF8F362A0F61 /* CapyModelsService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B6883B2F7EEEE341EA84BED /* CapyModelsService.swift */; };
 		74CD6076E300DB3BC1DC873C /* Models in Resources */ = {isa = PBXBuildFile; fileRef = 09F5D4DFC35E35DB6D60DD34 /* Models */; };
-		7980E42B90AE6E476BFBD1EA /* ChineseContextInference.c in Sources */ = {isa = PBXBuildFile; fileRef = 24FA16BB084CEF892AFA1DF2 /* ChineseContextInference.c */; settings = {COMPILER_FLAGS = "-O3"; }; };
 		7F5BEA1834945DA618B47222 /* ScreenWords in Resources */ = {isa = PBXBuildFile; fileRef = 60A6ED30B8DEC6657D8C1266 /* ScreenWords */; };
 		80946F79D540D2C7A12A4647 /* Snapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = B631F08E9A0FF0199E5DA8FB /* Snapshot.swift */; };
 		80F74964C4F66E91934D3517 /* RimeSchema.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0B148913F7689C20CDC260F /* RimeSchema.swift */; };
@@ -58,6 +58,7 @@
 		D09C1CCF00EE749418E4E17E /* RimeLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46F366534186082CA0F113D9 /* RimeLibrary.swift */; };
 		D431A83B93165FCEE1E26077 /* LearnedWordsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 605D492F0F2642AB523E9445 /* LearnedWordsView.swift */; };
 		D65074824FD343BB39208491 /* LibraryCloud.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8C0C237F4039BAFA576CD0C9 /* LibraryCloud.swift */; };
+		DDA57B6DDCA4D989CA147361 /* libCapyInference.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 552C8C1B0506FB3C7A2F7569 /* libCapyInference.a */; };
 		E67ACE5621E67756049A2349 /* AppUpdater.swift in Sources */ = {isa = PBXBuildFile; fileRef = 064AF77B75BAAC7444AF5068 /* AppUpdater.swift */; };
 		EC3AB67D3CE475FB939C33E5 /* AutoSwitchSetup.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0AF1451EEDAC6EAC55DDF33 /* AutoSwitchSetup.swift */; };
 		EFE9BC8D5C8F44D1AA39A893 /* RimeSnapshotExport.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7D10051DE0E76321C19A43F /* RimeSnapshotExport.swift */; };
@@ -105,6 +106,7 @@
 		01E755A536059837A0FF57FC /* LearnedDictionary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LearnedDictionary.swift; sourceTree = "<group>"; };
 		041AF7A543FEDF1AA01B012E /* ChineseKeyRecoveryBridge.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = ChineseKeyRecoveryBridge.cpp; sourceTree = "<group>"; };
 		064AF77B75BAAC7444AF5068 /* AppUpdater.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppUpdater.swift; sourceTree = "<group>"; };
+		06FC7CBDC7D132639C5D5C11 /* ExactSentenceDecoder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExactSentenceDecoder.swift; sourceTree = "<group>"; };
 		089E9F6A1B9E135802D5FA76 /* MacDictionarySync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacDictionarySync.swift; sourceTree = "<group>"; };
 		09F5D4DFC35E35DB6D60DD34 /* Models */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Models; path = Resources/Models; sourceTree = SOURCE_ROOT; };
 		0DE10E3574D47AC20AD78C97 /* SyncClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncClient.swift; sourceTree = "<group>"; };
@@ -113,13 +115,13 @@
 		1B2D9B7B5FB6FF2E979D4BB1 /* CapyModelsServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CapyModelsServer.swift; sourceTree = "<group>"; };
 		1D6BF0B4661B09AC0624EB0E /* ScreenReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenReader.swift; sourceTree = "<group>"; };
 		2354E9247AD54DF83E1FC44E /* L10n.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = L10n.swift; sourceTree = "<group>"; };
-		24FA16BB084CEF892AFA1DF2 /* ChineseContextInference.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = ChineseContextInference.c; sourceTree = "<group>"; };
 		27C0F00049EE31E088E005E3 /* CapyCompanion-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "CapyCompanion-Bridging-Header.h"; sourceTree = "<group>"; };
 		2B6359F89379C6E39D59C28C /* Accelerate.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Accelerate.framework; path = System/Library/Frameworks/Accelerate.framework; sourceTree = SDKROOT; };
 		2E71CC006B6D58A369B35E01 /* LibraryArchive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryArchive.swift; sourceTree = "<group>"; };
 		31A77C0B22254566975AB11F /* capy_ipc.dylib */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.dylib"; includeInIndex = 0; path = capy_ipc.dylib; sourceTree = BUILT_PRODUCTS_DIR; };
 		46F366534186082CA0F113D9 /* RimeLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RimeLibrary.swift; sourceTree = "<group>"; };
 		481C71DF7C08F72A136A94B5 /* CompositionMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompositionMonitor.swift; sourceTree = "<group>"; };
+		552C8C1B0506FB3C7A2F7569 /* libCapyInference.a */ = {isa = PBXFileReference; lastKnownFileType = archive.ar; name = libCapyInference.a; path = Libraries/CapyInference/libCapyInference.a; sourceTree = "<group>"; };
 		585206093AD76658B59C81D3 /* Sync.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Sync.entitlements; sourceTree = "<group>"; };
 		5B6883B2F7EEEE341EA84BED /* CapyModelsService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CapyModelsService.swift; sourceTree = "<group>"; };
 		5DAA190FB8493C38B0894492 /* ScreenWordSuggestions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenWordSuggestions.swift; sourceTree = "<group>"; };
@@ -171,6 +173,7 @@
 			files = (
 				B041A6661F025EDFEBB2E668 /* Yams in Frameworks */,
 				BB09DB1426EF9A94399540D1 /* Sparkle in Frameworks */,
+				DDA57B6DDCA4D989CA147361 /* libCapyInference.a in Frameworks */,
 				85F94FD16B7036699115F6E1 /* Accelerate.framework in Frameworks */,
 				C9C97D101ABC7896BD5AEBE0 /* librime-dynamic.xcframework in Frameworks */,
 			);
@@ -203,6 +206,7 @@
 			isa = PBXGroup;
 			children = (
 				2B6359F89379C6E39D59C28C /* Accelerate.framework */,
+				552C8C1B0506FB3C7A2F7569 /* libCapyInference.a */,
 				FC4E657B102DC3EC1BDFF263 /* librime-dynamic.xcframework */,
 			);
 			name = Frameworks;
@@ -211,7 +215,6 @@
 		560B984A6822C41354E7BB4E /* ChineseContextModel */ = {
 			isa = PBXGroup;
 			children = (
-				24FA16BB084CEF892AFA1DF2 /* ChineseContextInference.c */,
 				A2F4B302A97601F1178B4A61 /* ChineseContextInference.h */,
 				B2A38ED4991E132478AFBEED /* ChineseContextTeacher.swift */,
 				B8C19040232BD6A2FA4C6CE4 /* ChineseInputContext.swift */,
@@ -290,6 +293,7 @@
 				1B2D9B7B5FB6FF2E979D4BB1 /* CapyModelsServer.swift */,
 				5B6883B2F7EEEE341EA84BED /* CapyModelsService.swift */,
 				9ED70A77C87DDB227EDB326B /* CapyModelsSetup.swift */,
+				06FC7CBDC7D132639C5D5C11 /* ExactSentenceDecoder.swift */,
 				560B984A6822C41354E7BB4E /* ChineseContextModel */,
 				DE15A47B78ADC67C67295098 /* ChineseKeyRecovery */,
 			);
@@ -497,12 +501,12 @@
 				97021543BD78575F76F6B7D1 /* CapyModelsServer.swift in Sources */,
 				718858DFB706CF8F362A0F61 /* CapyModelsService.swift in Sources */,
 				28F123305ED928A574BE09A0 /* CapyModelsSetup.swift in Sources */,
-				7980E42B90AE6E476BFBD1EA /* ChineseContextInference.c in Sources */,
 				B591ECFEDB5CE52C8C990DF5 /* ChineseContextTeacher.swift in Sources */,
 				853301280B903F1F6AFC3948 /* ChineseInputContext.swift in Sources */,
 				F40E88417B51813114E22AAB /* ChineseKeyRecovery.swift in Sources */,
 				B7170D324BEF15D9FBD614AB /* ChineseKeyRecoveryBridge.cpp in Sources */,
 				01A9178A3A53C898CDF5B93F /* CompositionMonitor.swift in Sources */,
+				150D6822AB82E3664DD27178 /* ExactSentenceDecoder.swift in Sources */,
 				09DD9DBFE17CBD856C090AEE /* InterfaceLanguage.swift in Sources */,
 				6CE2BFC589B34CEB6942D70D /* L10n.swift in Sources */,
 				4F9E0FBED9BCD66BC88DAE23 /* LearnedDictionary.swift in Sources */,
@@ -556,6 +560,7 @@
 				ENABLE_HARDENED_RUNTIME = YES;
 				FRAMEWORK_SEARCH_PATHS = (
 					"$(inherited)",
+					"\"Libraries/CapyInference\"",
 					"\"Vendor\"",
 				);
 				INFOPLIST_FILE = Apple/Mac/Info.plist;
@@ -563,6 +568,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
+				LIBRARY_SEARCH_PATHS = "$(inherited) $(PROJECT_DIR)/Libraries/CapyInference";
 				PRODUCT_BUNDLE_IDENTIFIER = "$(CAPY_MAC_BUNDLE_ID)$(CAPY_BUNDLE_ID_SUFFIX)";
 				PRODUCT_NAME = "capy-companion";
 				SDKROOT = macosx;
@@ -636,7 +642,7 @@
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				ICLOUD_ENVIRONMENT = Development;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 0.2.0;
+				MARKETING_VERSION = 0.2.1;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -708,7 +714,7 @@
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				ICLOUD_ENVIRONMENT = Production;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 0.2.0;
+				MARKETING_VERSION = 0.2.1;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -750,6 +756,7 @@
 				ENABLE_HARDENED_RUNTIME = YES;
 				FRAMEWORK_SEARCH_PATHS = (
 					"$(inherited)",
+					"\"Libraries/CapyInference\"",
 					"\"Vendor\"",
 				);
 				INFOPLIST_FILE = Apple/Mac/Info.plist;
@@ -757,6 +764,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
+				LIBRARY_SEARCH_PATHS = "$(inherited) $(PROJECT_DIR)/Libraries/CapyInference";
 				PRODUCT_BUNDLE_IDENTIFIER = "$(CAPY_MAC_BUNDLE_ID)$(CAPY_BUNDLE_ID_SUFFIX)";
 				PRODUCT_NAME = "capy-companion";
 				SDKROOT = macosx;

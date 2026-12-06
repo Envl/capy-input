@@ -20,6 +20,8 @@ bash Scripts/native.sh mac   # build
 bash Scripts/native.sh run   # build and launch
 ```
 
+The Full Pinyin and Xiaohe sentence decoder and context scorer use the bundled Apple Silicon inference library. Checkpoint hashes and training records ship in `Resources/Models/*provenance.json`. Run `bash Scripts/test-exact-sentences.sh` to verify spelling and candidate priority against those weights.
+
 ## Release
 
 Pushing a version tag (`vX.Y.Z`) runs [`.github/workflows/release.yml`](.github/workflows/release.yml) to archive, Developer ID sign, notarize, generate the Sparkle `appcast.xml`, and publish `capy-companion.dmg` to GitHub Releases.

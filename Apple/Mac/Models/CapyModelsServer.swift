@@ -9,6 +9,8 @@ actor CapyModelsEngine {
     private let teacher: NativeContextualTeacher
     private let recovery: ChineseKeyRecovery
 
+    private var decoder: ExactSentenceDecoder?
+
     private var contextRerankingEnabled = false
     private var typoRecoveryEnabled = false
 
@@ -33,6 +35,14 @@ actor CapyModelsEngine {
         contextRerankingEnabled = contextReranking
         typoRecoveryEnabled = typoRecovery
 
+        if contextReranking || typoRecovery {
+            if decoder == nil, let folder = Bundle.main.resourceURL?.appendingPathComponent("Models") {
+                decoder = ExactSentenceDecoder(folder: folder)
+            }
+        } else {
+            decoder = nil
+        }
+
         if typoRecovery {
             await recovery.prewarm()
             await teacher.prewarm()
@@ -50,6 +60,7 @@ actor CapyModelsEngine {
     }
 
     func evictAll() async {
+        decoder = nil
         contextRerankingEnabled = false
         typoRecoveryEnabled = false
         proposalCache.removeAll(keepingCapacity: false)
@@ -93,6 +104,10 @@ actor CapyModelsEngine {
             : fields[4].split(separator: "\u{1F}", omittingEmptySubsequences: false).map(String.init)
         let previewField = fields.count >= 6 ? fields[5] : Substring("")
 
+        // The optional coverage mask comes from the Rime segment. Older filters omit it.
+        let exact = decoder?.candidates(raw: raw, xiaohe: xiaohe, before: rawBefore, nativeTitles: nativeTitles,
+                                        coverage: fields.count >= 7 ? fields[6] : "") ?? (nativeRanks: [], sentence: "")
+
         var promotedRecoveryTitle = ""
         var promotedRecoveryCode = ""
         var extraEntries: [String] = []
@@ -133,7 +148,7 @@ actor CapyModelsEngine {
         }
 
         var promotedNativeOneBased = 0
-        if contextRerankingEnabled, promotedRecoveryTitle.isEmpty, nativeTitles.count >= 2 {
+        if contextRerankingEnabled, exact.nativeRanks.isEmpty, exact.sentence.isEmpty, promotedRecoveryTitle.isEmpty, nativeTitles.count >= 2 {
             let before = ChineseInputContext.context(before: rawBefore, marked: "")
             if !before.isEmpty {
                 let offers = Self.contextOffers(from: nativeTitles)
@@ -145,8 +160,9 @@ actor CapyModelsEngine {
             }
         }
 
+        let protectedRanks = exact.nativeRanks.map(String.init).joined(separator: ",")
         let extrasPayload = extraEntries.joined(separator: "\u{1F}")
-        return "OK\t\(promotedNativeOneBased)\t\(promotedRecoveryTitle)\t\(promotedRecoveryCode)\t\(extrasPayload)"
+        return "OK\t\(promotedNativeOneBased)\t\(promotedRecoveryTitle)\t\(promotedRecoveryCode)\t\(extrasPayload)\t\(protectedRanks)\t\(exact.sentence)"
     }
 
     private func cachedProposals(raw: String, xiaohe: Bool) async -> ChineseKeyRecovery.Proposals? {

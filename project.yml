@@ -14,7 +14,7 @@ settings:
     ARCHS: arm64
     ONLY_ACTIVE_ARCH: YES
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.2.0"
+    MARKETING_VERSION: "0.2.1"
     CURRENT_PROJECT_VERSION: "1"
     CODE_SIGN_STYLE: Automatic
     CAPY_MAC_BUNDLE_ID: com.capyinput.companion
@@ -68,6 +68,8 @@ targets:
     dependencies:
       - package: Yams
       - package: Sparkle
+      - framework: Libraries/CapyInference/libCapyInference.a
+        embed: false
       - sdk: Accelerate.framework
       - framework: Vendor/librime-dynamic.xcframework
         embed: true
@@ -81,10 +83,7 @@ targets:
       - path: Apple/Mac
         excludes:
           - Models/IPC/**
-          - Models/ChineseContextModel/ChineseContextInference.c
           - Models/ChineseKeyRecovery/ChineseKeyRecoveryBridge.cpp
-      - path: Apple/Mac/Models/ChineseContextModel/ChineseContextInference.c
-        compilerFlags: -O3
       - path: Apple/Mac/Models/ChineseKeyRecovery/ChineseKeyRecoveryBridge.cpp
         compilerFlags: -O3
       - Apple/Bridge
@@ -138,6 +137,7 @@ targets:
               public.filename-extension: [rimelibrary]
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: "$(CAPY_MAC_BUNDLE_ID)$(CAPY_BUNDLE_ID_SUFFIX)"
+      LIBRARY_SEARCH_PATHS: "$(inherited) $(PROJECT_DIR)/Libraries/CapyInference"
       PRODUCT_NAME: capy-companion
       ASSETCATALOG_COMPILER_APPICON_NAME: "$(CAPY_APP_ICON_NAME)"
       SWIFT_OBJC_BRIDGING_HEADER: Apple/Mac/CapyCompanion-Bridging-Header.h

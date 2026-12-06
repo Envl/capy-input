@@ -58,11 +58,16 @@ local function load_ipc()
   return nil
 end
 
+local other_wanxiang_layout = {}
+for _, marker in ipairs({"Ⅱ", "Ⅳ", "Ⅴ", "Ⅵ", "Ⅶ", "Ⅷ", "Ⅸ", "Ⅹ", "Ⅺ", "Ⅻ"}) do
+  other_wanxiang_layout["xform/" .. marker .. "//"] = true
+end
+
 local function detect_recovery_mode(schema)
   if not schema then return nil end
   local id = (schema.schema_id or ""):lower()
   if id:find("flypy", 1, true) then
-    return 1
+    return 1, true
   end
   if id:find("wubi", 1, true) or id:find("cangjie", 1, true) or id:find("stroke", 1, true)
       or id:find("bopomofo", 1, true) or id:find("terra", 1, true) or id:find("jyutping", 1, true)
@@ -81,11 +86,11 @@ local function detect_recovery_mode(schema)
         local item = algebra:get_value_at(i)
         local rule = item and item.value or ""
         if rule == "xform/Ⅲ//" then
-          return 1
+          return 1, true
         elseif rule == "xform/Ⅰ//" then
-          return 0
-        elseif rule:find("xform/[ⅡⅣⅤⅥⅦⅧⅨⅩⅪⅫ]//") then
-          other_double = true
+          return 0, true
+        elseif other_wanxiang_layout[rule] then
+          return nil
         elseif rule:find("^xform/%^sh/U/") or rule:find("^xform/%^sh/Ⓤ/") then
           has_sh_u = true
         elseif rule:find("^xform/iu%$/Q/") or rule:find("xform/iu%(.*%)/Ⓠ") then
@@ -94,11 +99,11 @@ local function detect_recovery_mode(schema)
           other_double = true
         end
       end
-      if has_sh_u and has_iu_q then return 1 end
+      if has_sh_u and has_iu_q then return 1, true end
       if other_double then return nil end
     end
   end
-  return 0
+  return 0, id:find("pinyin", 1, true) ~= nil and not id:find("t9", 1, true)
 end
 
 local function read_flags(env)
@@ -195,7 +200,7 @@ function M.init(env)
   env.enabled_path = base .. "/enabled"
   env.socket_path = base .. "/ipc.sock"
   env.ipc = load_ipc()
-  env.recovery_mode = detect_recovery_mode(env.engine.schema)
+  env.recovery_mode, env.sentence_mode = detect_recovery_mode(env.engine.schema)
 
   if Component and Component.Translator then
     local ok, tr = pcall(Component.Translator, env.engine, "translator", "script_translator")
@@ -288,10 +293,16 @@ function M.func(input, env)
   end
 
   local raw = (ctx.input or ""):sub(seg.start + 1, seg._end)
+  -- Explicit syllable boundaries and longer compositions belong to the native translator.
+  if env.sentence_mode and (#raw > 64 or raw:find("[' ]")) then
+    return passthrough(input)
+  end
   local xiaohe = env.recovery_mode
   local can_recover = rec_on and xiaohe ~= nil and env.script_translator ~= nil
       and #raw >= 3 and #raw <= 64 and raw:match("^[a-z]+$") ~= nil
 
+  local want_sentence = env.sentence_mode and #raw >= 4 and #raw <= 64
+      and raw:match("^[a-z]+$") and (xiaohe == 0 or #raw % 2 == 0)
   local before = ctx_on and collect_before(env, ctx, seg) or ""
 
   -- Buffer only the leading window of candidates; stream the tail lazily.
@@ -326,7 +337,7 @@ function M.func(input, env)
     end
   end
 
-  if not want_context and preview_payload == "" then
+  if not want_sentence and not want_context and preview_payload == "" then
     for _, cand in ipairs(buffered) do yield(cand) end
     drain_remaining(next_candidate, nil)
     return
@@ -334,7 +345,18 @@ function M.func(input, env)
 
   -- Round-trip 2: combined recovery ranking + contextual reranking.
   local eval_xiaohe = xiaohe or 0
-  local eval_before = want_context and before or ""
+  local spans = {}
+  if want_sentence then
+    for i, cand in ipairs(buffered) do
+      if cand.start == seg.start and cand._end == seg._end then
+        local kind = cand:get_genuine().type
+        spans[i] = (kind == "phrase" or kind == "sentence") and "1" or "2"
+      else
+        spans[i] = "0"
+      end
+    end
+  end
+  local eval_before = (want_context or want_sentence) and before or ""
   local eval_req = table.concat({
     "E",
     tostring(eval_xiaohe),
@@ -342,6 +364,7 @@ function M.func(input, env)
     sanitize(eval_before),
     table.concat(native_titles, US),
     preview_payload,
+    table.concat(spans),
   }, "\t") .. "\n"
 
   local eval_resp = env.ipc.request(env.socket_path, eval_req, EVAL_TIMEOUT_MS)
@@ -356,6 +379,8 @@ function M.func(input, env)
   local promote_rec_title = fields[3] or ""
   local promote_rec_code = fields[4] or ""
   local extras_raw = fields[5] or ""
+  local protected_native = fields[6] or ""
+  local exact_sentence = fields[7] or ""
 
   local extras = {}
   if extras_raw ~= "" then
@@ -367,7 +392,7 @@ function M.func(input, env)
     end
   end
 
-  if promote_native == 0 and promote_rec_title == "" and #extras == 0 then
+  if promote_native == 0 and promote_rec_title == "" and #extras == 0 and protected_native == "" and exact_sentence == "" then
     for _, cand in ipairs(buffered) do yield(cand) end
     drain_remaining(next_candidate, nil)
     return
@@ -386,6 +411,24 @@ function M.func(input, env)
     if not cand or yielded[cand.text] then return end
     yielded[cand.text] = true
     yield(cand)
+  end
+
+  -- Preserve exact native clauses in Rime order with their original commit behavior.
+  for index in protected_native:gmatch("%d+") do
+    emit_native(buffered[tonumber(index)])
+  end
+  if exact_sentence ~= "" and not yielded[exact_sentence] then
+    local native
+    for i, cand in ipairs(buffered) do
+      if spans[i] ~= "0" and cand.text == exact_sentence then native = cand; break end
+    end
+    if native then
+      emit_native(native)
+    else
+      local cand = Candidate("capy_sentence", seg.start, seg._end, exact_sentence, "")
+      cand.preedit = full_segment_lead and buffered[1].preedit or raw
+      emit_native(cand)
+    end
   end
 
   -- 1. Promoted recovery candidate (when key recovery wins Stage-3 gate).
