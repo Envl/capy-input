@@ -20,7 +20,7 @@ bash Scripts/native.sh mac   # build
 bash Scripts/native.sh run   # build and launch
 ```
 
-The Full Pinyin and Xiaohe sentence decoder and context scorer use the bundled Apple Silicon inference library. Checkpoint hashes and training records ship in `Resources/Models/*provenance.json`. Run `bash Scripts/test-exact-sentences.sh` to verify spelling and candidate priority against those weights.
+The Full Pinyin and Xiaohe sentence decoder and context scorer use the bundled Apple Silicon inference library. Checkpoint hashes and training records ship in `Resources/Models/*provenance.json`. With Lua 5.4 installed, run `bash Scripts/test-exact-sentences.sh` to verify spelling, candidate order and selection learning.
 
 ## Release
 

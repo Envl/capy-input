@@ -195,6 +195,30 @@ local function is_traditional(ctx)
       or ctx:get_option("s2hk")
 end
 
+-- All filter instances in this Lua VM share a handle to the profile-local DB.
+-- Only explicit selections of a displayed exact alternative are stored.
+local choices_db
+local function choices()
+  if not choices_db and LevelDb then
+    local db = LevelDb("capy_sentence_choices")
+    if db and (db:loaded() or db:open()) then choices_db = db end
+  end
+  return choices_db
+end
+
+local function remember_choice(env, ctx, text)
+  local menu = env.choice_menu
+  env.choice_menu = nil
+  if not menu or ctx.input ~= menu.raw or not menu.alternatives[text] then return end
+  local seg = ctx.composition:back()
+  if not seg or seg.selected_index == 0 or seg.start ~= 0 or seg._end ~= #menu.raw then return end
+  local selected = seg:get_selected_candidate()
+  if selected and selected.text == text then
+    local db = choices()
+    if db then db:update(menu.key, text) end
+  end
+end
+
 function M.init(env)
   local base = (os.getenv("HOME") or "") .. "/Library/Caches/CapyModels"
   env.enabled_path = base .. "/enabled"
@@ -213,6 +237,7 @@ function M.init(env)
   local ctx = env.engine.context
   env.commit_conn = ctx.commit_notifier:connect(function(context)
     local text = context:get_commit_text() or ""
+    remember_choice(env, context, text)
     if text == "" then return end
     local now = os.time()
     local prefix = (now - shared_before_time) <= CONTEXT_TTL_SEC and shared_before_text or ""
@@ -270,6 +295,7 @@ local function passthrough(input)
 end
 
 function M.func(input, env)
+  env.choice_menu = nil
   local ctx_on, rec_on = read_flags(env)
   if not ctx_on and not rec_on then
     return passthrough(input)
@@ -350,7 +376,9 @@ function M.func(input, env)
     for i, cand in ipairs(buffered) do
       if cand.start == seg.start and cand._end == seg._end then
         local kind = cand:get_genuine().type
-        spans[i] = (kind == "phrase" or kind == "sentence") and "1" or "2"
+        -- A learned Rime phrase still has a pronunciation and can be a fuzzy match.
+        local phonetic = kind == "phrase" or kind == "user_phrase" or kind == "sentence"
+        spans[i] = phonetic and "1" or "2"
       else
         spans[i] = "0"
       end
@@ -413,23 +441,42 @@ function M.func(input, env)
     yield(cand)
   end
 
-  -- Preserve exact native clauses in Rime order with their original commit behavior.
+  local exact = {}
   for index in protected_native:gmatch("%d+") do
-    emit_native(buffered[tonumber(index)])
+    local cand = buffered[tonumber(index)]
+    if cand then exact[#exact + 1] = cand end
   end
-  if exact_sentence ~= "" and not yielded[exact_sentence] then
+  if exact_sentence ~= "" then
     local native
     for i, cand in ipairs(buffered) do
       if spans[i] ~= "0" and cand.text == exact_sentence then native = cand; break end
     end
     if native then
-      emit_native(native)
+      exact[#exact + 1] = native
     else
       local cand = Candidate("capy_sentence", seg.start, seg._end, exact_sentence, "")
       cand.preedit = full_segment_lead and buffered[1].preedit or raw
-      emit_native(cand)
+      exact[#exact + 1] = cand
     end
   end
+
+  -- Prefer the user's last explicit choice when it is available for these exact keys.
+  if #exact >= 2 and seg.start == 0 and seg._end == #ctx.input then
+    local key = env.engine.schema.schema_id .. ":" .. xiaohe .. ":" .. raw
+    local db = choices()
+    local preferred = db and db:fetch(key)
+    local menu = {key = key, raw = raw, alternatives = {}}
+    local leader = exact[1]
+    for _, cand in ipairs(exact) do
+      if cand.text == preferred then leader = cand; break end
+    end
+    for _, cand in ipairs(exact) do
+      if cand.text ~= leader.text then menu.alternatives[cand.text] = true end
+    end
+    env.choice_menu = menu
+    emit_native(leader)
+  end
+  for _, cand in ipairs(exact) do emit_native(cand) end
 
   -- 1. Promoted recovery candidate (when key recovery wins Stage-3 gate).
   if promote_rec_title ~= "" then

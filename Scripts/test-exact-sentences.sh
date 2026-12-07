@@ -7,3 +7,4 @@ xcrun --sdk macosx swiftc -import-objc-header Libraries/CapyInference/CapyP2H1In
   Apple/Mac/Models/ExactSentenceDecoder.swift Apple/Mac/Models/ChineseContextModel/ChineseInputContext.swift \
   Tests/ExactSentences.swift Libraries/CapyInference/libCapyInference.a -framework Accelerate -o "$tmp/check"
 "$tmp/check" Resources/Models
+lua Tests/sentence-selection.lua
