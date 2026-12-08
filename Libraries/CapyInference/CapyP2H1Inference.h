@@ -9,6 +9,22 @@ extern "C" {
 
 typedef struct CapyP2H1Model CapyP2H1Model;
 typedef struct CapyP2H1Lexicon CapyP2H1Lexicon;
+typedef struct CapyP2H1Bias CapyP2H1Bias;
+
+typedef struct {
+    const char *text;
+    const char *full;
+    const char *flypy;
+    const char *digits;
+    const char *initials;
+    float weight;
+} CapyP2H1BiasPhrase;
+
+enum {
+    CAPY_P2H_BIAS_PERSONAL    = 0,
+    CAPY_P2H_BIAS_DOCUMENT    = 1,
+    CAPY_P2H_BIAS_EXACT_SHORT = 2
+};
 
 typedef int (*CapyP2H1Cancelled)(void *userdata);
 
@@ -43,6 +59,21 @@ void capy_p2h1_lexicon_close(CapyP2H1Lexicon *lex);
 int capy_p2h1_encode(CapyP2H1Model *model, const int32_t *key_ids, size_t key_len,
                      CapyP2H1Cancelled cancelled, void *userdata);
 
+/// Soft-key expected embedding encoder: computes sum_{j=0..top_k-1} p[t,j] * E[id[t,j]]
+/// for each input position `t` in `[0 .. key_len-1]` (exact bit-identical fallback when top_k==1 or p0==1).
+int capy_p2h1_encode_soft(CapyP2H1Model *model, const int32_t *key_ids_flat,
+                          const float *key_probs_flat, size_t key_len, int top_k,
+                          CapyP2H1Cancelled cancelled, void *userdata);
+
+/// Dynamic Aho-Corasick prefix-rollback shallow-fusion bias trie for document/personal entities.
+/// `vocab_bmp` maps all 65,536 BMP scalars to checkpoint token IDs (0 for unknown).
+/// Returns NULL if no phrase passes key/mode compatibility filtering.
+CapyP2H1Bias *capy_p2h1_bias_compile(const CapyP2H1BiasPhrase *entries, int count,
+                                     const uint16_t *vocab_bmp, const char *keys, int mode, int flags);
+void capy_p2h1_bias_free(CapyP2H1Bias *bias);
+int capy_p2h1_bias_count(const CapyP2H1Bias *bias);
+void capy_p2h1_set_bias(CapyP2H1Model *model, const CapyP2H1Bias *bias);
+
 /// Prefill causal decoder prefix (`[DEC_BOS, ...before..., DEC_SEP]`) into `slot` in one batched pass,
 /// writing log-softmax scores of the FINAL prefix token (`DEC_SEP`) into `out_logprobs` [dec_vocab].
 int capy_p2h1_prefill_prefix(CapyP2H1Model *model, int slot, const int32_t *prefix_ids,
@@ -75,6 +106,16 @@ int capy_p2h1_beam_decode(CapyP2H1Model *model, const CapyP2H1Lexicon *lex, int 
                           int beam_width, int self_normalized,
                           CapyP2H1Hypothesis *out_hyps, int max_hyps,
                           CapyP2H1Cancelled cancelled, void *userdata);
+
+/// Unconstrained noisy beam decode (Modes 4/5/6) using top-K soft spatial key probabilities per keystroke.
+/// `key_ids_flat` and `key_probs_flat` have shape `[raw_len * top_k]` (excluding mode & EOS tokens).
+int capy_p2h1_beam_decode_soft(CapyP2H1Model *model, const CapyP2H1Lexicon *lex, int mode,
+                               const int32_t *key_ids_flat, const float *key_probs_flat,
+                               size_t raw_len, int top_k,
+                               const int32_t *prefix_ids, size_t prefix_len,
+                               int beam_width,
+                               CapyP2H1Hypothesis *out_hyps, int max_hyps,
+                               CapyP2H1Cancelled cancelled, void *userdata);
 
 int capy_p2h1_matches(const CapyP2H1Lexicon *lex, int mode, const char *keys, size_t length,
                       const int32_t *tokens, size_t count);

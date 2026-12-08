@@ -17,6 +17,7 @@ actor NativeContextualTeacher {
 
     private static func defaultFolder() -> URL {
         if let resources = Bundle.main.resourceURL?.appendingPathComponent("Models", isDirectory: true),
+           UnifiedMacModelEngine.hasUnifiedAsset(in: resources) ||
            FileManager.default.fileExists(atPath: resources.appendingPathComponent("ContextTeacher.bin").path) {
             return resources
         }
@@ -216,27 +217,38 @@ actor NativeContextualTeacher {
     }
 
     private let folder: URL
+    private let unified: UnifiedMacModelEngine?
     private var loaded: State?
     private var attemptedLoad = false
 
     init(folder: URL) {
         self.folder = folder
+        self.unified = UnifiedMacModelEngine.hasUnifiedAsset(in: folder)
+            ? UnifiedMacModelEngine.shared(for: folder)
+            : nil
     }
 
     /// Call on memory pressure or when the keyboard switches away from this model.
     func evict() {
+        unified?.evict()
         loaded = nil
         attemptedLoad = false
     }
 
     func prewarm() {
-        guard !Task.isCancelled, !attemptedLoad else { return }
+        guard !Task.isCancelled else { return }
+        if let unified {
+            unified.prewarm()
+            return
+        }
+        guard !attemptedLoad else { return }
         loaded = State(folder: folder)
         attemptedLoad = true
     }
 
     func score(before: String, titles: [String]) -> [Float]? {
         guard !Task.isCancelled else { return nil }
+        if let unified { return unified.score(before: before, titles: titles) }
         if !attemptedLoad {
             loaded = State(folder: folder)
             attemptedLoad = true
@@ -246,6 +258,7 @@ actor NativeContextualTeacher {
 
     func tokenScores(before: String, title: String) -> [Float]? {
         guard !Task.isCancelled else { return nil }
+        if let unified { return unified.tokenScores(before: before, title: title) }
         if !attemptedLoad {
             loaded = State(folder: folder)
             attemptedLoad = true
@@ -255,6 +268,7 @@ actor NativeContextualTeacher {
 
     func scoreAll(before: String, titles: [String]) -> [Float]? {
         guard !Task.isCancelled else { return nil }
+        if let unified { return unified.scoreAll(before: before, titles: titles) }
         if !attemptedLoad {
             loaded = State(folder: folder)
             attemptedLoad = true
@@ -264,6 +278,7 @@ actor NativeContextualTeacher {
 
     func bosStats(sequences: [[UInt32]]) -> [SequenceStats]? {
         guard !Task.isCancelled else { return nil }
+        if let unified { return unified.bosStats(sequences: sequences) }
         if !attemptedLoad {
             loaded = State(folder: folder)
             attemptedLoad = true

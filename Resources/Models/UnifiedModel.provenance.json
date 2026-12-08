@@ -1,0 +1,32 @@
+{
+  "format": "CAPYUNI1",
+  "version": 2,
+  "model": "U2+ Single-Backbone Unified Chinese LM + 7-Mode Key/Soft-Touch Sentence Decoder (soup65: 35% 55K + 65% 73K)",
+  "file": "UnifiedModel.bin",
+  "bytes": 39362192,
+  "sha256": "08b1b4ca30db33ce7d4382d8dd865a98995946679f8b1649a318e379c94f2a27",
+  "architecture": {
+    "encoder": "4L x 384d bidirectional key/soft-touch transformer (kv=128, head=64, mlp=1024, FP32 key_emb)",
+    "backbone": "8L x 512d GQA transformer (kv=128, head=64, mlp=1408, vocab=12288+4, RoPE theta=10000)",
+    "xattn_adapters": [2, 3, 4, 5, 6, 7],
+    "quantization": "INT8 single-copy SME-tiled weights (shared across SME, I8MM, and SDOT backends with 0 B unpack heap)",
+    "self_rerank_weight": 0.45
+  },
+  "metrics": {
+    "dev_3600_top1_pct": 48.47,
+    "dev_3600_top4_pct": 58.19,
+    "touch_1500_soft_top1_pct": 43.47,
+    "touch_1500_soft_top4_pct": 53.87,
+    "sealed_test_4874_top1_pct": 53.63,
+    "sealed_test_4874_top4_pct": 66.41,
+    "sealed_soft_1816_top1_pct": 44.93,
+    "sealed_pure_lm_1665_argmax_pct": 91.53,
+    "logz_rms": 0.2368,
+    "pure_lm_nll": 4.4143,
+    "dirty_heap_bytes": 3506176
+  },
+  "replaces": [
+    "ContextTeacher.bin",
+    "PinyinDecoder.bin"
+  ]
+}

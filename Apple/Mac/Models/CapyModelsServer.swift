@@ -150,7 +150,7 @@ actor CapyModelsEngine {
         var promotedNativeOneBased = 0
         var nativeRanks = exact.nativeRanks
         if contextRerankingEnabled, promotedRecoveryTitle.isEmpty, nativeTitles.count >= 2 {
-            let before = ChineseInputContext.paragraphSuffix(rawBefore, limit: 32)
+            let before = ChineseInputContext.paragraphSuffix(rawBefore, limit: 64)
             if !before.isEmpty {
                 let offers = Self.contextOffers(from: nativeTitles)
                 if nativeRanks.isEmpty && exact.sentence.isEmpty {
