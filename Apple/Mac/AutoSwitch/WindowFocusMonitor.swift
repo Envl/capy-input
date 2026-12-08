@@ -25,16 +25,21 @@ struct WindowFocus: Equatable {
 final class WindowFocusMonitor: NSObject {
     private let onFocusChange: (WindowFocus) -> Void
     private let onAppTerminated: (pid_t) -> Void
+    private let onFocusedElementChange: (() -> Void)?
     private var observer: AXObserver?
+    private var observesFocusedElement = false
+    private var mouseMonitor: Any?
     private var observedPID: pid_t?
     private var lastFocus: WindowFocus?
 
     init(
         onFocusChange: @escaping (WindowFocus) -> Void,
-        onAppTerminated: @escaping (pid_t) -> Void
+        onAppTerminated: @escaping (pid_t) -> Void = { _ in },
+        onFocusedElementChange: (() -> Void)? = nil
     ) {
         self.onFocusChange = onFocusChange
         self.onAppTerminated = onAppTerminated
+        self.onFocusedElementChange = onFocusedElementChange
         super.init()
     }
 
@@ -44,6 +49,13 @@ final class WindowFocusMonitor: NSObject {
             name: NSWorkspace.didActivateApplicationNotification, object: nil)
         workspace.addObserver(self, selector: #selector(appTerminated(_:)),
             name: NSWorkspace.didTerminateApplicationNotification, object: nil)
+        if onFocusedElementChange != nil {
+            // Mouse focus changes are still visible when a client supplies no AX field notifications.
+            mouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+                guard let self, !self.observesFocusedElement else { return }
+                self.onFocusedElementChange?()
+            }
+        }
         if let frontmost = NSWorkspace.shared.frontmostApplication {
             handleActivation(frontmost)
         }
@@ -51,6 +63,8 @@ final class WindowFocusMonitor: NSObject {
 
     func stop() {
         NSWorkspace.shared.notificationCenter.removeObserver(self)
+        if let mouseMonitor { NSEvent.removeMonitor(mouseMonitor) }
+        mouseMonitor = nil
         detachObserver()
         lastFocus = nil
     }
@@ -95,11 +109,15 @@ final class WindowFocusMonitor: NSObject {
         detachObserver()
 
         var newObserver: AXObserver?
-        let status = AXObserverCreate(pid, { _, _, _, refcon in
+        let status = AXObserverCreate(pid, { _, _, notification, refcon in
             guard let refcon else { return }
             let monitor = Unmanaged<WindowFocusMonitor>.fromOpaque(refcon).takeUnretainedValue()
             Task { @MainActor in
-                monitor.handleWindowNotification()
+                if notification as String == kAXFocusedUIElementChangedNotification {
+                    monitor.onFocusedElementChange?()
+                } else {
+                    monitor.handleWindowNotification()
+                }
             }
         }, &newObserver)
         guard status == .success, let newObserver else { return }
@@ -108,6 +126,11 @@ final class WindowFocusMonitor: NSObject {
         let refcon = Unmanaged.passUnretained(self).toOpaque()
         AXObserverAddNotification(newObserver, appElement, kAXFocusedWindowChangedNotification as CFString, refcon)
         AXObserverAddNotification(newObserver, appElement, kAXMainWindowChangedNotification as CFString, refcon)
+        if onFocusedElementChange != nil {
+            observesFocusedElement = AXObserverAddNotification(
+                newObserver, appElement, kAXFocusedUIElementChangedNotification as CFString, refcon
+            ) == .success
+        }
         CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(newObserver), .commonModes)
 
         observer = newObserver
@@ -119,6 +142,7 @@ final class WindowFocusMonitor: NSObject {
             CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
         }
         observer = nil
+        observesFocusedElement = false
         observedPID = nil
     }
 

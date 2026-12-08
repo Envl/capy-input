@@ -6,6 +6,18 @@ enum ExactSentences {
         let folder = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
         guard let decoder = ExactSentenceDecoder(folder: folder) else { fatalError("Cannot load the Mac sentence decoder") }
 
+        let paragraph = String(repeating: "前", count: 40) + "，"
+        precondition(ChineseInputContext.paragraphSuffix(paragraph, limit: 32) == String(paragraph.suffix(32)))
+        for (limit, xiaohe) in [(24, false), (12, true)] {
+            precondition(ChineseInputContext.decoderPrefix(paragraph, keyCount: limit, xiaohe: xiaohe) == String(paragraph.suffix(16)))
+            precondition(ChineseInputContext.decoderPrefix(paragraph, keyCount: limit + 1, xiaohe: xiaohe).isEmpty)
+            precondition(ChineseInputContext.decoderPrefix(paragraph + "后", keyCount: limit + 1, xiaohe: xiaohe) == "后")
+        }
+        for boundary in ["\r\n", "\t", "\u{001f}", "\u{2028}", "\u{2029}"] {
+            precondition(ChineseInputContext.paragraphSuffix("前" + boundary + "后。", limit: 32) == "后。")
+            precondition(ChineseInputContext.paragraphSuffix("前" + boundary + "abc！", limit: 32).isEmpty)
+        }
+
         let raw = "zvxbvevhtuhcbh"
         let target = "最新这张图好棒"
         for (keys, flypy) in [(raw, true), ("zuixinzhezhangtuhaobang", false)] {

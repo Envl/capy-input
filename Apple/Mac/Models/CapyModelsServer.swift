@@ -148,21 +148,46 @@ actor CapyModelsEngine {
         }
 
         var promotedNativeOneBased = 0
-        if contextRerankingEnabled, exact.nativeRanks.isEmpty, exact.sentence.isEmpty, promotedRecoveryTitle.isEmpty, nativeTitles.count >= 2 {
-            let before = ChineseInputContext.context(before: rawBefore, marked: "")
+        var nativeRanks = exact.nativeRanks
+        if contextRerankingEnabled, promotedRecoveryTitle.isEmpty, nativeTitles.count >= 2 {
+            let before = ChineseInputContext.paragraphSuffix(rawBefore, limit: 32)
             if !before.isEmpty {
                 let offers = Self.contextOffers(from: nativeTitles)
-                if offers.count >= 2,
-                   let winner = await teacher.promotedIndex(before: before, offers: offers),
-                   winner > 0, winner < nativeTitles.count {
-                    promotedNativeOneBased = winner + 1
+                if nativeRanks.isEmpty && exact.sentence.isEmpty {
+                    if let winner = await teacher.promotedIndex(before: before, offers: offers) {
+                        promotedNativeOneBased = winner + 1
+                    }
+                } else if fields.count >= 8 {
+                    nativeRanks = await rankWordAlternatives(before: before, offers: offers, ranks: nativeRanks,
+                                                             ordinaryMask: fields[7])
                 }
             }
         }
 
-        let protectedRanks = exact.nativeRanks.map(String.init).joined(separator: ",")
+        let protectedRanks = nativeRanks.map(String.init).joined(separator: ",")
         let extrasPayload = extraEntries.joined(separator: "\u{1F}")
         return "OK\t\(promotedNativeOneBased)\t\(promotedRecoveryTitle)\t\(promotedRecoveryCode)\t\(extrasPayload)\t\(protectedRanks)\t\(exact.sentence)"
+    }
+
+    /// Only move a known, exact dictionary word into the second position. Learned choices
+    /// and full-span custom entries keep their precedence in the Lua filter.
+    private func rankWordAlternatives(before: String, offers: [NativeContextualTeacher.Offer],
+                                      ranks: [Int], ordinaryMask: Substring) async -> [Int] {
+        guard ranks.count >= 3, ranks.first == 1, let lead = offers.first, let decoder,
+              decoder.isKnownWord(lead.title) else { return ranks }
+        let ordinary = Array(ordinaryMask)
+        guard ordinary.first == "1", ordinary.count >= (ranks.max() ?? 0) else { return ranks }
+        let words = offers.filter { offer in
+            ranks.contains(offer.nativeRank + 1) && ordinary[offer.nativeRank] == "1" && decoder.isKnownWord(offer.title)
+        }
+        // The training and development replay selected a two-point margin over the native lead.
+        guard let winner = await teacher.promotedIndex(before: before, offers: words, minimumMargin: 2),
+              let index = ranks.firstIndex(of: winner + 1), index > 1 else { return ranks }
+        let comparableRanks = Set(words.map { $0.nativeRank + 1 })
+        guard ranks[1..<index].allSatisfy(comparableRanks.contains) else { return ranks }
+        var ordered = ranks
+        ordered.insert(ordered.remove(at: index), at: 1)
+        return ordered
     }
 
     private func cachedProposals(raw: String, xiaohe: Bool) async -> ChineseKeyRecovery.Proposals? {

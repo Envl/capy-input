@@ -284,7 +284,7 @@ actor NativeContextualTeacher {
 
     /// Call with same-length native candidates only, first entry the native leader.
     /// Returns nil to preserve the caller's original selection.
-    func promotedIndex(before: String, offers: [Offer]) -> Int? {
+    func promotedIndex(before: String, offers: [Offer], minimumMargin: Double = 0.65) -> Int? {
         guard (2...8).contains(offers.count), let leader = offers.first, leader.nativeRank == 0 else { return nil }
         let length = leader.title.unicodeScalars.prefix(33).count
         guard (1...32).contains(length),
@@ -296,6 +296,6 @@ actor NativeContextualTeacher {
             let value = Double(values[index]) - 0.65 * log1p(Double(offers[index].nativeRank))
             if value > best { best = value; choice = index }
         }
-        return choice > 0 && best - base >= 0.65 ? offers[choice].nativeRank : nil
+        return choice > 0 && best - base >= minimumMargin ? offers[choice].nativeRank : nil
     }
 }

@@ -10,34 +10,22 @@ local MAX_BUFFER = 8
 local PROPOSE_TIMEOUT_MS = 30
 local EVAL_TIMEOUT_MS = 80
 
-local shared_before_text = ""
-local shared_before_time = 0
-
-local function is_han(cp)
-  return cp >= 0x3400 and cp <= 0x9FFF
+-- The scorer accepts 32 scalars; the server selects the decoder's shorter window.
+local function paragraph_tail(text)
+  local start = utf8.offset(text, -32) or 1
+  local tail = text:sub(start)
+  local first = 1
+  for offset, cp in utf8.codes(tail) do
+    if cp < 32 or (cp >= 0x7F and cp <= 0x9F) or cp == 0x2028 or cp == 0x2029 then
+      first = offset + #utf8.char(cp)
+    end
+  end
+  return tail:sub(first)
 end
 
-local function trailing_han(text, limit)
-  if not text or text == "" then return "" end
-  local cps = {}
-  local ok = pcall(function()
-    for _, cp in utf8.codes(text) do
-      cps[#cps + 1] = cp
-    end
-  end)
-  if not ok or #cps == 0 then return "" end
-  local out = {}
-  for i = #cps, 1, -1 do
-    if not is_han(cps[i]) then break end
-    out[#out + 1] = utf8.char(cps[i])
-    if #out >= limit then break end
-  end
-  if #out == 0 then return "" end
-  local rev = {}
-  for i = #out, 1, -1 do
-    rev[#rev + 1] = out[i]
-  end
-  return table.concat(rev)
+local function bounded_context(text)
+  local ok, tail = pcall(paragraph_tail, text)
+  return ok and tail or ""
 end
 
 local function sanitize(s)
@@ -108,11 +96,14 @@ end
 
 local function read_flags(env)
   local file = io.open(env.enabled_path, "r")
-  if not file then return false, false end
-  local line = file:read("*l")
-  file:close()
-  if not line then return false, false end
-  local ctx_flag, rec_flag = line:match("^([01])\t([01])")
+  local line = file and file:read("*l")
+  if file then file:close() end
+  local ctx_flag, rec_flag, focus = (line or ""):match("^([01])\t([01])\t?(.*)$")
+  if ctx_flag ~= "1" or env.focus ~= focus then
+    env.before_text = ""
+    env.before_time = 0
+  end
+  env.focus = focus
   return ctx_flag == "1", rec_flag == "1"
 end
 
@@ -131,12 +122,13 @@ local function split_tabs(line)
   return fields
 end
 
+local function recent_context(env, now)
+  local age = now - env.before_time
+  return age >= 0 and age <= CONTEXT_TTL_SEC and env.before_text or ""
+end
+
 local function collect_before(env, ctx, seg)
-  local base = ""
-  local now = os.time()
-  if shared_before_text ~= "" and (now - shared_before_time) <= CONTEXT_TTL_SEC then
-    base = shared_before_text
-  end
+  local base = recent_context(env, os.time())
   local confirmed = {}
   if seg and seg.start > 0 and ctx and ctx.composition then
     local segmentation = ctx.composition:toSegmentation()
@@ -152,9 +144,12 @@ local function collect_before(env, ctx, seg)
     end
   end
   if #confirmed > 0 then
-    return trailing_han(base .. table.concat(confirmed), 8)
+    base = bounded_context(base .. table.concat(confirmed))
   end
-  return base
+  for _, cp in utf8.codes(base) do
+    if cp >= 0x3400 and cp <= 0x9FFF then return base end
+  end
+  return ""
 end
 
 local function query_previews(env, codes)
@@ -224,6 +219,8 @@ function M.init(env)
   env.enabled_path = base .. "/enabled"
   env.socket_path = base .. "/ipc.sock"
   env.ipc = load_ipc()
+  env.before_text = ""
+  env.before_time = 0
   env.recovery_mode, env.sentence_mode = detect_recovery_mode(env.engine.schema)
 
   if Component and Component.Translator then
@@ -238,16 +235,18 @@ function M.init(env)
   env.commit_conn = ctx.commit_notifier:connect(function(context)
     local text = context:get_commit_text() or ""
     remember_choice(env, context, text)
-    if text == "" then return end
+    local previous_focus = env.focus
+    if not read_flags(env) or text == "" then return end
+    -- Squirrel may commit an old composition while its client is losing focus.
+    if previous_focus and previous_focus ~= env.focus then return end
     local now = os.time()
-    local prefix = (now - shared_before_time) <= CONTEXT_TTL_SEC and shared_before_text or ""
-    shared_before_text = trailing_han(prefix .. text, 8)
-    shared_before_time = now
+    env.before_text = bounded_context(recent_context(env, now) .. text)
+    env.before_time = now
   end)
   env.option_conn = ctx.option_update_notifier:connect(function(context, name)
     if name == "ascii_mode" and context:get_option("ascii_mode") then
-      shared_before_text = ""
-      shared_before_time = 0
+      env.before_text = ""
+      env.before_time = 0
     end
   end)
 end
@@ -371,14 +370,18 @@ function M.func(input, env)
 
   -- Round-trip 2: combined recovery ranking + contextual reranking.
   local eval_xiaohe = xiaohe or 0
-  local spans = {}
+  local spans, ordinary = {}, {}
   if want_sentence then
     for i, cand in ipairs(buffered) do
+      ordinary[i] = "0"
       if cand.start == seg.start and cand._end == seg._end then
         local kind = cand:get_genuine().type
         -- A learned Rime phrase still has a pronunciation and can be a fuzzy match.
         local phonetic = kind == "phrase" or kind == "user_phrase" or kind == "sentence"
         spans[i] = phonetic and "1" or "2"
+        if (kind == "phrase" or kind == "sentence") and (cand.type == "phrase" or cand.type == "sentence") then
+          ordinary[i] = "1"
+        end
       else
         spans[i] = "0"
       end
@@ -393,6 +396,7 @@ function M.func(input, env)
     table.concat(native_titles, US),
     preview_payload,
     table.concat(spans),
+    table.concat(ordinary),
   }, "\t") .. "\n"
 
   local eval_resp = env.ipc.request(env.socket_path, eval_req, EVAL_TIMEOUT_MS)

@@ -19,6 +19,8 @@ final class CapyModelsService: NSObject, ObservableObject {
 
     private var server: CapyModelsServer?
     private var configureTask: Task<Void, Never>?
+    private var focusMonitor: WindowFocusMonitor?
+    private var focusID = UUID()
 
     var isAnyEnabled: Bool {
         contextRerankingEnabled || typoRecoveryEnabled
@@ -53,6 +55,8 @@ final class CapyModelsService: NSObject, ObservableObject {
     }
 
     func disarm() {
+        focusMonitor?.stop()
+        focusMonitor = nil
         configureTask?.cancel()
         configureTask = nil
         try? FileManager.default.removeItem(at: enabledURL)
@@ -66,6 +70,7 @@ final class CapyModelsService: NSObject, ObservableObject {
     private func updateFlags(context: Bool, recovery: Bool) {
         let previousContext = contextRerankingEnabled
         let previousRecovery = typoRecoveryEnabled
+        if previousContext != context { focusID = UUID() }
         contextRerankingEnabled = context
         typoRecoveryEnabled = recovery
 
@@ -98,6 +103,7 @@ final class CapyModelsService: NSObject, ObservableObject {
         }
 
         try writeEnabledMarker(context: contextRerankingEnabled, recovery: typoRecoveryEnabled)
+        updateFocusMonitor()
         scheduleConfigure(context: contextRerankingEnabled, recovery: typoRecoveryEnabled)
 
         if redeploy {
@@ -111,8 +117,34 @@ final class CapyModelsService: NSObject, ObservableObject {
             withIntermediateDirectories: true,
             attributes: [.posixPermissions: 0o700]
         )
-        let payload = "\(context ? 1 : 0)\t\(recovery ? 1 : 0)\n"
+        let payload = "\(context ? 1 : 0)\t\(recovery ? 1 : 0)\t\(focusID.uuidString)\n"
         try Data(payload.utf8).write(to: enabledURL, options: .atomic)
+    }
+
+    private func updateFocusMonitor() {
+        guard contextRerankingEnabled, server != nil, SquirrelMaintenance.isSelected != false else {
+            focusMonitor?.stop()
+            focusMonitor = nil
+            return
+        }
+        guard focusMonitor == nil else { return }
+        let monitor = WindowFocusMonitor(
+            onFocusChange: { [weak self] _ in self?.resetContext() },
+            onFocusedElementChange: { [weak self] in self?.resetContext() }
+        )
+        focusMonitor = monitor
+        monitor.start()
+    }
+
+    private func resetContext() {
+        guard contextRerankingEnabled, server != nil else { return }
+        focusID = UUID()
+        do {
+            try writeEnabledMarker(context: true, recovery: typoRecoveryEnabled)
+        } catch {
+            try? FileManager.default.removeItem(at: enabledURL)
+            self.error = error.localizedDescription
+        }
     }
 
     private func scheduleConfigure(context: Bool, recovery: Bool) {
@@ -135,6 +167,8 @@ final class CapyModelsService: NSObject, ObservableObject {
     }
 
     @objc private func inputSourceChanged() {
+        updateFocusMonitor()
+        resetContext()
         guard isAnyEnabled, SquirrelMaintenance.isSelected != true else { return }
         SquirrelMaintenance.flush(automatic: true)
     }

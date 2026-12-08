@@ -48,7 +48,14 @@ final class ExactSentenceDecoder {
                 nativeRanks.append(index + 1)
             }
         }
-        return (nativeRanks, best(raw: raw, mode: mode, before: before) ?? "")
+        let prefix = ChineseInputContext.decoderPrefix(before, keyCount: raw.utf8.count, xiaohe: xiaohe)
+        return (nativeRanks, best(raw: raw, mode: mode, before: prefix) ?? "")
+    }
+
+    func isKnownWord(_ title: String) -> Bool {
+        (1...2).contains(title.unicodeScalars.count) && title.unicodeScalars.allSatisfy {
+            ChineseInputContext.isHan($0) && tokenIDs[$0] != nil
+        }
     }
 
     private func preservesNative(_ title: String, raw: String, mode: Int32) -> Bool {
@@ -60,7 +67,7 @@ final class ExactSentenceDecoder {
     }
 
     private func best(raw: String, mode: Int32, before: String) -> String? {
-        let prefix: [Int32] = [2] + before.unicodeScalars.suffix(16).map { tokenIDs[$0] ?? 1 } + [12_288]
+        let prefix: [Int32] = [2] + before.unicodeScalars.map { tokenIDs[$0] ?? 1 } + [12_288]
         var best = CapyP2H1Hypothesis()
         guard capy_p2h1_beam_decode(model, lexicon, mode, raw, raw.utf8.count, prefix, prefix.count,
                                     4, 1, &best, 1, nil, nil) == 1,
