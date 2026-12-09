@@ -2,8 +2,6 @@
 #define CAPY_UNIFIED_INFERENCE_H
 #include <stddef.h>
 #include <stdint.h>
-#include "CapyP2H1Inference.h"
-#include "ChineseContextInference.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -12,6 +10,47 @@ typedef struct CapyUniLex CapyUniLex;
 typedef struct CapyUniBias CapyUniBias;
 typedef int (*CapyUniCancelled)(void *userdata);
 enum { CapyUniFormatVersion = 2 };
+
+typedef struct CapyContextTeacherStats {
+    float avg;
+    float sum;
+    float min_tok;
+    float second_min_tok;
+    float first_tok;
+    float last_tok;
+} CapyContextTeacherStats;
+
+typedef struct {
+    const char *text;
+    const char *full;
+    const char *flypy;
+    const char *digits;
+    const char *initials;
+    float weight;
+} CapyP2H1BiasPhrase;
+
+enum {
+    CAPY_P2H_BIAS_PERSONAL    = 0,
+    CAPY_P2H_BIAS_DOCUMENT    = 1,
+    CAPY_P2H_BIAS_EXACT_SHORT = 2
+};
+
+enum {
+    CAPY_P2H_MODE_FULL        = 0,
+    CAPY_P2H_MODE_FLYPY       = 1,
+    CAPY_P2H_MODE_T9          = 2,
+    CAPY_P2H_MODE_FULL_ABBR   = 3,
+    CAPY_P2H_MODE_NOISY_FULL  = 4,
+    CAPY_P2H_MODE_NOISY_FLYPY = 5,
+    CAPY_P2H_MODE_NOISY_T9    = 6,
+    CAPY_P2H_MAX_HYP_LEN      = 32
+};
+
+typedef struct {
+    int32_t tokens[CAPY_P2H_MAX_HYP_LEN];
+    int32_t len;
+    float score;
+} CapyP2H1Hypothesis;
 
 CapyUnified *capy_uni_open(const char *path);
 void capy_uni_close(CapyUnified *model);

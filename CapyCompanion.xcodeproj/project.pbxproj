@@ -27,6 +27,7 @@
 		62A56385AE65680FA6BEC881 /* WordIndex.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82880F8297B901819D15980D /* WordIndex.swift */; };
 		63D38F451BE3EAA8399242DF /* CapyCompanionApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8C1B9025D24F0AF54AA2893A /* CapyCompanionApp.swift */; };
 		6512FC19E509E13ACA300C08 /* LearnedSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8367D90AD37136CE6B10F7BA /* LearnedSync.swift */; };
+		68FBA897E89DDFB525B8A919 /* CompanionSetupGuide.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB52CCF1EB2EBFAAB5868294 /* CompanionSetupGuide.swift */; };
 		6CE2BFC589B34CEB6942D70D /* L10n.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2354E9247AD54DF83E1FC44E /* L10n.swift */; };
 		6E8F6381BEFA2FCD90E1E73C /* LibraryValidation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6043CAA9E254E4A5C78F6EF1 /* LibraryValidation.swift */; };
 		718858DFB706CF8F362A0F61 /* CapyModelsService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B6883B2F7EEEE341EA84BED /* CapyModelsService.swift */; };
@@ -144,7 +145,6 @@
 		8C1B9025D24F0AF54AA2893A /* CapyCompanionApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CapyCompanionApp.swift; sourceTree = "<group>"; };
 		9ED70A77C87DDB227EDB326B /* CapyModelsSetup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CapyModelsSetup.swift; sourceTree = "<group>"; };
 		A0AF1451EEDAC6EAC55DDF33 /* AutoSwitchSetup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutoSwitchSetup.swift; sourceTree = "<group>"; };
-		A2F4B302A97601F1178B4A61 /* ChineseContextInference.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ChineseContextInference.h; sourceTree = "<group>"; };
 		B2A38ED4991E132478AFBEED /* ChineseContextTeacher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChineseContextTeacher.swift; sourceTree = "<group>"; };
 		B4AB5902F5F9ABCA70926EE7 /* ScreenWordSetup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenWordSetup.swift; sourceTree = "<group>"; };
 		B565C1E143D7D7C10A9034EA /* RimeInstallation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RimeInstallation.swift; sourceTree = "<group>"; };
@@ -155,6 +155,7 @@
 		B8C19040232BD6A2FA4C6CE4 /* ChineseInputContext.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChineseInputContext.swift; sourceTree = "<group>"; };
 		BCAC14692DB445FDD864EBA5 /* RimeEngine.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = RimeEngine.m; sourceTree = "<group>"; };
 		BCCDFD92AE2CAFD657FED37D /* LibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryView.swift; sourceTree = "<group>"; };
+		CB52CCF1EB2EBFAAB5868294 /* CompanionSetupGuide.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanionSetupGuide.swift; sourceTree = "<group>"; };
 		D0B148913F7689C20CDC260F /* RimeSchema.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RimeSchema.swift; sourceTree = "<group>"; };
 		D18988188DDD8D210C05DE92 /* capy_ipc.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = capy_ipc.c; sourceTree = "<group>"; };
 		D6689793D534076BAE8D4777 /* LibraryInstallation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryInstallation.swift; sourceTree = "<group>"; };
@@ -217,7 +218,6 @@
 		560B984A6822C41354E7BB4E /* ChineseContextModel */ = {
 			isa = PBXGroup;
 			children = (
-				A2F4B302A97601F1178B4A61 /* ChineseContextInference.h */,
 				B2A38ED4991E132478AFBEED /* ChineseContextTeacher.swift */,
 				B8C19040232BD6A2FA4C6CE4 /* ChineseInputContext.swift */,
 				89409EBF7F9B3C5ED1E707CB /* UnifiedMacModelEngine.swift */,
@@ -269,6 +269,7 @@
 				B6CE34D5C2E17995859C42E4 /* Assets.xcassets */,
 				27C0F00049EE31E088E005E3 /* CapyCompanion-Bridging-Header.h */,
 				8C1B9025D24F0AF54AA2893A /* CapyCompanionApp.swift */,
+				CB52CCF1EB2EBFAAB5868294 /* CompanionSetupGuide.swift */,
 				60D16F4ADF35DB317978FEE8 /* Info.plist */,
 				605D492F0F2642AB523E9445 /* LearnedWordsView.swift */,
 				D6689793D534076BAE8D4777 /* LibraryInstallation.swift */,
@@ -508,6 +509,7 @@
 				853301280B903F1F6AFC3948 /* ChineseInputContext.swift in Sources */,
 				F40E88417B51813114E22AAB /* ChineseKeyRecovery.swift in Sources */,
 				B7170D324BEF15D9FBD614AB /* ChineseKeyRecoveryBridge.cpp in Sources */,
+				68FBA897E89DDFB525B8A919 /* CompanionSetupGuide.swift in Sources */,
 				01A9178A3A53C898CDF5B93F /* CompositionMonitor.swift in Sources */,
 				150D6822AB82E3664DD27178 /* ExactSentenceDecoder.swift in Sources */,
 				09DD9DBFE17CBD856C090AEE /* InterfaceLanguage.swift in Sources */,

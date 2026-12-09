@@ -47,13 +47,14 @@ local function load_ipc()
 end
 
 local other_wanxiang_layout = {}
-for _, marker in ipairs({"Ⅱ", "Ⅳ", "Ⅴ", "Ⅵ", "Ⅶ", "Ⅷ", "Ⅸ", "Ⅹ", "Ⅺ", "Ⅻ"}) do
+for _, marker in ipairs({"Ⅱ", "Ⅴ", "Ⅵ", "Ⅶ", "Ⅷ", "Ⅸ", "Ⅹ", "Ⅺ", "Ⅻ"}) do
   other_wanxiang_layout["xform/" .. marker .. "//"] = true
 end
 
 local function detect_recovery_mode(schema)
   if not schema then return nil end
   local id = (schema.schema_id or ""):lower()
+  if id == "double_pinyin_mspy" then return 2, false end
   if id:find("flypy", 1, true) then
     return 1, true
   end
@@ -75,6 +76,8 @@ local function detect_recovery_mode(schema)
         local rule = item and item.value or ""
         if rule == "xform/Ⅲ//" then
           return 1, true
+        elseif rule == "xform/Ⅳ//" then
+          return 2, false
         elseif rule == "xform/Ⅰ//" then
           return 0, true
         elseif other_wanxiang_layout[rule] then
@@ -166,7 +169,11 @@ local function query_previews(env, codes)
       local count = 0
       for cand in translation:iter() do
         if cand._end == #code then
-          local text = sanitize(cand.text)
+          local title = cand.text
+          if env.recovery_simplifier and env.engine.context:get_option("simplification") then
+            title = env.recovery_simplifier:convert(title)
+          end
+          local text = sanitize(title)
           if text ~= "" and not seen[text] then
             seen[text] = true
             count = count + 1
@@ -222,6 +229,11 @@ function M.init(env)
   env.before_text = ""
   env.before_time = 0
   env.recovery_mode, env.sentence_mode = detect_recovery_mode(env.engine.schema)
+  if env.recovery_mode == 2 and Opencc then
+    -- Script translator previews precede the stock schema's Simplified Chinese filter.
+    local ok, converter = pcall(Opencc, "t2s.json")
+    if ok then env.recovery_simplifier = converter end
+  end
 
   if Component and Component.Translator then
     local ok, tr = pcall(Component.Translator, env.engine, "translator", "script_translator")
@@ -252,6 +264,12 @@ function M.init(env)
 end
 
 function M.fini(env)
+  -- Squirrel reopens user databases for sync after destroying sessions.
+  -- Other filter instances can lazily reopen the shared choice database.
+  if choices_db then
+    choices_db:close()
+    choices_db = nil
+  end
   if env.commit_conn then
     env.commit_conn:disconnect()
     env.commit_conn = nil
@@ -259,6 +277,11 @@ function M.fini(env)
   if env.option_conn then
     env.option_conn:disconnect()
     env.option_conn = nil
+  end
+  if env.script_translator then
+    env.script_translator = nil
+    -- Lua owns the preview translator, which also holds the native user DB.
+    collectgarbage("collect")
   end
   if env.ipc and env.ipc.close then
     pcall(env.ipc.close)
@@ -322,12 +345,13 @@ function M.func(input, env)
   if env.sentence_mode and (#raw > 64 or raw:find("[' ]")) then
     return passthrough(input)
   end
-  local xiaohe = env.recovery_mode
-  local can_recover = rec_on and xiaohe ~= nil and env.script_translator ~= nil
-      and #raw >= 3 and #raw <= 64 and raw:match("^[a-z]+$") ~= nil
+  local mode = env.recovery_mode
+  local microsoft = mode == 2
+  local can_recover = rec_on and mode ~= nil and env.script_translator ~= nil
+      and #raw >= 3 and #raw <= 64 and raw:match(microsoft and "^[a-z;]+$" or "^[a-z]+$") ~= nil
 
   local want_sentence = env.sentence_mode and #raw >= 4 and #raw <= 64
-      and raw:match("^[a-z]+$") and (xiaohe == 0 or #raw % 2 == 0)
+      and raw:match("^[a-z]+$") and (mode == 0 or #raw % 2 == 0)
   local before = ctx_on and collect_before(env, ctx, seg) or ""
 
   -- Buffer only the leading window of candidates; stream the tail lazily.
@@ -348,7 +372,7 @@ function M.func(input, env)
   -- Round-trip 1: ask native key recovery whether this spelling has shortlisted alternatives.
   local preview_payload = ""
   if can_recover then
-    local prop_req = "P\t" .. tostring(xiaohe) .. "\t" .. raw .. "\n"
+    local prop_req = (microsoft and "P2\t" or "P\t") .. tostring(mode) .. "\t" .. raw .. "\n"
     local prop_resp = env.ipc.request(env.socket_path, prop_req, PROPOSE_TIMEOUT_MS)
     if prop_resp and prop_resp:sub(1, 3) == "OK\t" then
       local fields = split_tabs(prop_resp)
@@ -369,7 +393,6 @@ function M.func(input, env)
   end
 
   -- Round-trip 2: combined recovery ranking + contextual reranking.
-  local eval_xiaohe = xiaohe or 0
   local spans, ordinary = {}, {}
   if want_sentence then
     for i, cand in ipairs(buffered) do
@@ -389,8 +412,8 @@ function M.func(input, env)
   end
   local eval_before = (want_context or want_sentence) and before or ""
   local eval_req = table.concat({
-    "E",
-    tostring(eval_xiaohe),
+    microsoft and "E2" or "E",
+    tostring(mode or 0),
     sanitize(raw),
     sanitize(eval_before),
     table.concat(native_titles, US),
@@ -445,6 +468,18 @@ function M.func(input, env)
     yield(cand)
   end
 
+  if microsoft and (promote_rec_title ~= "" or #extras > 0) then
+    -- The stock speller consumes two keys per syllable. Keep the user's
+    -- full-span spellings (including learned words) ahead of speculative edits.
+    for _, cand in ipairs(buffered) do
+      if cand.start ~= seg.start or cand._end ~= seg._end then break end
+      local kind = cand:get_genuine().type
+      local full = not cand.text:find("[%z\1-\127]") and utf8.len(cand.text) * 2 == #raw
+      if not full and kind ~= "user_phrase" and kind ~= "custom_phrase" then break end
+      emit_native(cand)
+    end
+  end
+
   local exact = {}
   for index in protected_native:gmatch("%d+") do
     local cand = buffered[tonumber(index)]
@@ -466,7 +501,7 @@ function M.func(input, env)
 
   -- Prefer the user's last explicit choice when it is available for these exact keys.
   if #exact >= 2 and seg.start == 0 and seg._end == #ctx.input then
-    local key = env.engine.schema.schema_id .. ":" .. xiaohe .. ":" .. raw
+    local key = env.engine.schema.schema_id .. ":" .. mode .. ":" .. raw
     local db = choices()
     local preferred = db and db:fetch(key)
     local menu = {key = key, raw = raw, alternatives = {}}

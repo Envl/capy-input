@@ -125,7 +125,7 @@ local function update_activity(env, ctx)
   if marker then marker:close(); owner = env.activity_id end
 end
 
-function M.init(env)
+function M.start_activity(env)
   env.path = os.getenv("HOME") .. "/Library/Caches/RimeScreenWords/words.tsv"
   env.marker = os.getenv("HOME") .. "/Library/Caches/RimeScreenWords/activity/composing"
   env.enabled = os.getenv("HOME") .. "/Library/Caches/RimeScreenWords/activity/enabled"
@@ -135,11 +135,35 @@ function M.init(env)
   env.ascii = ctx.option_update_notifier:connect(function(ctx, name)
     if name == "ascii_mode" then update_activity(env, ctx) end
   end)
+  env.activity_commit = ctx.commit_notifier:connect(function() end_activity(env) end)
+end
+
+M.enabled = enabled
+
+function M.stop_activity(env)
+  end_activity(env)
+  env.activity:disconnect()
+  env.ascii:disconnect()
+  env.activity_commit:disconnect()
+end
+
+function M.stock_flypy(env)
+  local rules = env.engine.schema.config:get_list("speller/algebra")
+  for i = 0, rules and rules.size - 1 or -1 do
+    local rule = rules:get_value_at(i)
+    if rule and rule.value == "xlit/QWRTYUIOPSDFGHJKLZXCVBNM/qwrtyuiopsdfghjklzxcvbnm/" then return true end
+  end
+  return false
+end
+
+function M.init(env)
+  env.inactive = env.engine.schema.schema_id == "double_pinyin_flypy" and not M.stock_flypy(env)
+  if env.inactive then return end
+  M.start_activity(env)
   local schema = env.engine.schema.schema_id:gsub("[^%w_%-]", "_")
   env.selected_path = rime_api.get_user_data_dir() .. "/rime-jit-selected-" .. schema .. ".tsv"
   env.rows, env.selected, env.offset = {}, {}, 0
   env.connection = env.engine.context.commit_notifier:connect(function(ctx)
-    end_activity(env)
     for _, segment in ipairs(ctx.composition:toSegmentation():get_segments()) do
       remember(env, segment)
     end
@@ -147,14 +171,13 @@ function M.init(env)
 end
 
 function M.fini(env)
-  end_activity(env)
-  env.activity:disconnect()
-  env.ascii:disconnect()
+  if env.inactive then return end
+  M.stop_activity(env)
   env.connection:disconnect()
 end
 
 function M.func(input, seg, env)
-  if not seg:has_tag("abc") or not input:match("^[a-z' ]+$") then return end
+  if env.inactive or not seg:has_tag("abc") or not input:match("^[a-z' ]+$") then return end
   local key = input:gsub("[' ]", "")
   if #key < 2 then return end
   if not enabled(env) then return end

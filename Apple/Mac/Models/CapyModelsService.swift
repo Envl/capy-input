@@ -67,7 +67,15 @@ final class CapyModelsService: NSObject, ObservableObject {
         }
     }
 
-    private func updateFlags(context: Bool, recovery: Bool) {
+    // Draft defaults for the guide. Installation happens once, when the user finishes.
+    var setupChoices: (context: Bool, recovery: Bool) {
+        let defaults = UserDefaults.standard
+        return (defaults.object(forKey: Self.contextRerankingKey) as? Bool ?? true,
+                defaults.object(forKey: Self.typoRecoveryKey) as? Bool ?? true)
+    }
+
+    @discardableResult
+    func updateFlags(context: Bool, recovery: Bool) -> Bool {
         let previousContext = contextRerankingEnabled
         let previousRecovery = typoRecoveryEnabled
         if previousContext != context { focusID = UUID() }
@@ -84,12 +92,14 @@ final class CapyModelsService: NSObject, ObservableObject {
                 typoRecoveryEnabled = previousRecovery
                 if !isAnyEnabled { disarm() }
                 self.error = error.localizedDescription
+                return false
             }
         } else {
             disarm()
             UserDefaults.standard.set(false, forKey: Self.contextRerankingKey)
             UserDefaults.standard.set(false, forKey: Self.typoRecoveryKey)
         }
+        return true
     }
 
     private func arm() throws {

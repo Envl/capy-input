@@ -1,11 +1,22 @@
 import Foundation
 
 /// Off-main actor owning read-only memory-mapped phonetic and character models for
-/// 26-key full-pinyin and Xiaohe typo and abbreviation recovery. Neural Stage-2 scoring
+/// Full Pinyin and double-pinyin typo and abbreviation recovery. Neural Stage-2 scoring
 /// delegates to the shared `NativeContextualTeacher` actor so only one `CapyContextTeacher`
 /// scratch instance (~3.6 MB dirty heap) is ever resident in the keyboard extension.
 actor ChineseKeyRecovery {
     static let shared = ChineseKeyRecovery()
+
+    enum Layout: Int32, Sendable {
+        case fullPinyin = 0
+        case xiaohe = 1
+        case microsoft = 2
+
+        init?(field: Substring) {
+            guard let number = Int32(field) else { return nil }
+            self.init(rawValue: number)
+        }
+    }
 
     struct Proposals: Sendable {
         fileprivate let rawStruct: CapyKeyRecoveryProposals
@@ -81,13 +92,13 @@ actor ChineseKeyRecovery {
         attemptedLoad = false
     }
 
-    func propose(raw: String, xiaohe: Bool) -> Proposals? {
+    func propose(raw: String, layout: Layout) -> Proposals? {
         guard !Task.isCancelled, (3...64).contains(raw.utf8.count),
-              raw.utf8.allSatisfy({ (97...122).contains($0) }),
+              raw.utf8.allSatisfy({ (97...122).contains($0) || (layout == .microsoft && $0 == 59) }),
               let model = ensureLoaded() else { return nil }
         var cProposals = CapyKeyRecoveryProposals()
         let ok = raw.withCString { cRaw in
-            capy_key_recovery_propose(model, cRaw, xiaohe ? 1 : 0, &cProposals)
+            capy_key_recovery_propose(model, cRaw, layout.rawValue, &cProposals)
         }
         guard ok == 1 else { return nil }
         let count = Int(cProposals.shortlist_count)
@@ -198,7 +209,7 @@ actor ChineseKeyRecovery {
         return Decision(promoted: promoted, extras: offers)
     }
 
-    func rank(raw: String, xiaohe: Bool, proposals: Proposals, leadTitle: String,
+    func rank(raw: String, layout: Layout, proposals: Proposals, leadTitle: String,
               previews: [[String]], nativeTitles: [String] = []) async -> Decision? {
         guard !Task.isCancelled, !proposals.codes.isEmpty,
               previews.count == proposals.codes.count,
@@ -211,7 +222,7 @@ actor ChineseKeyRecovery {
             raw: raw, leadTitle: leadTitle, previews: previews, nativeTitles: nativeTitles
         ) { cRaw, cLead, prevBase, nativeBase, nativeCount in
             capy_key_recovery_prepare_teacher(
-                model, cRaw, xiaohe ? 1 : 0, &cProposals, cLead,
+                model, cRaw, layout.rawValue, &cProposals, cLead,
                 prevBase, nativeBase, nativeCount, &cBatch, &cDecision
             )
         }
@@ -234,7 +245,7 @@ actor ChineseKeyRecovery {
             statsArray.withUnsafeBufferPointer { stBuf in
                 unksArray.withUnsafeBufferPointer { unkBuf in
                     capy_key_recovery_rank_with_stats(
-                        activeModel, cRaw, xiaohe ? 1 : 0, &cProposals, cLead,
+                        activeModel, cRaw, layout.rawValue, &cProposals, cLead,
                         prevBase, nativeBase, nativeCount,
                         externalCount > 0 ? stBuf.baseAddress : nil,
                         externalCount > 0 ? unkBuf.baseAddress : nil,

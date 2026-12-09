@@ -3,13 +3,16 @@
 
 #include <stddef.h>
 #include <stdint.h>
-#include "../ChineseContextModel/ChineseContextInference.h"
+#include "../../../../Libraries/CapyInference/CapyUnifiedInference.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 typedef struct CapyKeyRecovery CapyKeyRecovery;
+
+// Stable recovery modes used by the Mac filter's IPC protocol.
+enum { CapyRecoveryFullPinyin = 0, CapyRecoveryXiaohe = 1, CapyRecoveryMicrosoft = 2 };
 
 typedef struct CapyKeyRecoveryProposals {
     double literal_score;
@@ -38,18 +41,10 @@ typedef struct CapyKeyRecoveryDecision {
     uint8_t extra_preview_rank[4];
 } CapyKeyRecoveryDecision;
 
-/// Open read-only memory-mapped phonetic and character recovery tables (without neural teacher).
+/// Open read-only memory-mapped phonetic and character recovery tables.
 CapyKeyRecovery * _Nullable capy_key_recovery_open(
     const char * _Nonnull phonetic_path,
     const char * _Nonnull characters_path
-);
-
-/// Open read-only memory-mapped phonetic, character, and optional ContextTeacher models.
-CapyKeyRecovery * _Nullable capy_key_recovery_open_with_teacher(
-    const char * _Nonnull phonetic_path,
-    const char * _Nonnull characters_path,
-    const char * _Nullable teacher_bin_path,
-    const char * _Nullable teacher_vocab_path
 );
 
 void capy_key_recovery_close(CapyKeyRecovery * _Nullable model);
@@ -62,7 +57,7 @@ void capy_release_unused_heap_memory(void);
 int capy_key_recovery_propose(
     const CapyKeyRecovery * _Nonnull model,
     const char * _Nonnull raw,
-    int xiaohe,
+    int layout,
     CapyKeyRecoveryProposals * _Nonnull out_proposals
 );
 
@@ -75,7 +70,7 @@ int capy_key_recovery_propose(
 int capy_key_recovery_prepare_teacher(
     const CapyKeyRecovery * _Nonnull model,
     const char * _Nonnull raw,
-    int xiaohe,
+    int layout,
     const CapyKeyRecoveryProposals * _Nonnull proposals,
     const char * _Nonnull lead_title,
     const char * _Nullable const * _Nonnull preview_titles,
@@ -90,7 +85,7 @@ int capy_key_recovery_prepare_teacher(
 int capy_key_recovery_rank_with_stats(
     const CapyKeyRecovery * _Nonnull model,
     const char * _Nonnull raw,
-    int xiaohe,
+    int layout,
     const CapyKeyRecoveryProposals * _Nonnull proposals,
     const char * _Nonnull lead_title,
     const char * _Nullable const * _Nonnull preview_titles,
@@ -109,7 +104,7 @@ int capy_key_recovery_rank_with_stats(
 int capy_key_recovery_rank(
     const CapyKeyRecovery * _Nonnull model,
     const char * _Nonnull raw,
-    int xiaohe,
+    int layout,
     const CapyKeyRecoveryProposals * _Nonnull proposals,
     const char * _Nonnull lead_title,
     const char * _Nullable const * _Nonnull preview_titles,

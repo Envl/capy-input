@@ -468,7 +468,9 @@ enum L10n {
     static var screenRecordingSettings: String { text("screenRecordingSettings", "Open Screen Recording Settings") }
     static var screenWordSuggestions: String { text("screenWordSuggestions", "Screen Word Suggestions") }
     static var screenWordsCloseStandalone: String { text("screenWordsCloseStandalone", "Quit RimeScreenWords to use screen word suggestions in capy-companion.") }
-    static var screenWordsNeedsXiaohe: String { text("screenWordsNeedsXiaohe", "Enable and deploy a Xiaohe Double Pinyin schema in Squirrel first.") }
+    static var screenWordsNeedsDeployment: String { text("screenWordsNeedsDeployment", "Deploy your input schema in Squirrel, then try Screen Word Suggestions again.") }
+    static var screenWordsNeedsLua: String { text("screenWordsNeedsLua", "Screen Word Suggestions requires Squirrel with the Lua plug-in.") }
+    static var screenWordsNeedsSquirrel: String { text("screenWordsNeedsSquirrel", "Install Squirrel to use Screen Word Suggestions.") }
     static func screenWordsPatchConflict(_ value: String) -> String {
         String(format: text("screenWordsPatchConflict", "Screen word setup conflicts with your existing configuration in %@."), locale: InterfaceLanguage.currentLocale, value)
     }
@@ -479,6 +481,23 @@ enum L10n {
     static var server: String { text("server", "Server") }
     static var serverURL: String { text("serverURL", "Server URL") }
     static var settings: String { text("settings", "Settings") }
+    static var setupAccessGranted: String { text("setupAccessGranted", "Access granted") }
+    static var setupAccessibilityPermission: String { text("setupAccessibilityPermission", "Accessibility") }
+    static var setupAllowAccessibility: String { text("setupAllowAccessibility", "Allow Accessibility Access…") }
+    static var setupAllowAccessibilityInSettings: String { text("setupAllowAccessibilityInSettings", "Allow Accessibility in Settings…") }
+    static var setupAllowScreen: String { text("setupAllowScreen", "Allow Screen Recording…") }
+    static var setupAllowScreenInSettings: String { text("setupAllowScreenInSettings", "Allow Screen Recording in Settings…") }
+    static var setupAutoSwitchDetail: String { text("setupAutoSwitchDetail", "To restore each window’s last input language, turn on capy-companion in Accessibility settings.") }
+    static var setupBack: String { text("setupBack", "Back") }
+    static var setupFinish: String { text("setupFinish", "Finish Setup") }
+    static var setupGuide: String { text("setupGuide", "Setup Guide") }
+    static var setupLoginItemsSettings: String { text("setupLoginItemsSettings", "Open Login Items Settings") }
+    static var setupNotNow: String { text("setupNotNow", "Not Now") }
+    static var setupOpenSettings: String { text("setupOpenSettings", "Continue to Settings") }
+    static var setupScreenPermission: String { text("setupScreenPermission", "Screen & System Audio Recording") }
+    static var setupScreenWordsDetail: String { text("setupScreenWordsDetail", "To get suggestions from words on your screen, turn on capy-companion in Screen Recording settings.") }
+    static var setupSystemSettings: String { text("setupSystemSettings", "System Settings") }
+    static var setupTyping: String { text("setupTyping", "Typing and startup") }
     static var shareCode: String { text("shareCode", "Share code") }
     static var shift: String { text("shift", "Shift") }
     static var showMenuBarIcon: String { text("showMenuBarIcon", "Show menu bar icon") }

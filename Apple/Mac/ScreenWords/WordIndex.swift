@@ -117,7 +117,8 @@ final class WordIndex {
             return code
         }
         func addChinese(_ word: String) {
-            if (2...12).contains(word.count), let code = chineseCode(word) { add(code, word) }
+            // Native layouts match the text even when a character has no Xiaohe code.
+            if (2...12).contains(word.count) { add(chineseCode(word) ?? "", word) }
         }
         for line in lines {
             let ns = line as NSString
@@ -188,6 +189,7 @@ final class WordIndex {
                         appendToken(NSRange(location: range.location + local.location, length: local.length),
                                     code: code, isHan: true)
                     } else {
+                        if (2...12).contains(word.count) { add("", word) }
                         recent.removeAll()
                     }
                     for end in (i + 1)..<min(i + 3, parts.count) {

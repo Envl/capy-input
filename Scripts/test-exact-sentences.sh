@@ -5,8 +5,6 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cat > "$tmp/bridge.h" <<'EOF'
 #include "CapyUnifiedInference.h"
-#include "CapyP2H1Inference.h"
-#include "ChineseContextInference.h"
 EOF
 xcrun --sdk macosx swiftc -O -import-objc-header "$tmp/bridge.h" \
   -I Libraries/CapyInference \

@@ -8,8 +8,16 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(windowBecameMain(_:)),
+                           name: NSWindow.didBecomeMainNotification, object: nil)
+        center.addObserver(self, selector: #selector(windowWillClose(_:)),
+                           name: NSWindow.willCloseNotification, object: nil)
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
-        Self.setDockIconVisible(!UserDefaults.standard.bool(forKey: Self.showMenuBarIconKey))
+        updateDockVisibility()
         MacDictionarySync.shared.start()
         ScreenWordSuggestions.shared.start()
         RimeAutoSwitch.shared.start()
@@ -23,15 +31,27 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
         CapyModelsService.shared.disarm()
     }
 
-    static func setDockIconVisible(_ visible: Bool) {
-        let policy: NSApplication.ActivationPolicy = visible ? .regular : .accessory
-        guard NSApp.activationPolicy() != policy else { return }
-        let window = NSApp.keyWindow
-        NSApp.setActivationPolicy(policy)
-        if let window {
-            NSApp.activate()
-            window.makeKeyAndOrderFront(nil)
+    private func isAppWindow(_ window: NSWindow) -> Bool {
+        window.canBecomeMain && window.styleMask.contains(.titled) && !(window is NSPanel)
+    }
+
+    @objc private func windowBecameMain(_ note: Notification) {
+        guard let window = note.object as? NSWindow, isAppWindow(window) else { return }
+        if NSApp.activationPolicy() != .regular { NSApp.setActivationPolicy(.regular) }
+    }
+
+    @objc private func windowWillClose(_ note: Notification) {
+        guard let window = note.object as? NSWindow, isAppWindow(window) else { return }
+        updateDockVisibility(excluding: window)
+    }
+
+    func updateDockVisibility(excluding closing: NSWindow? = nil) {
+        let hasWindow = NSApp.windows.contains {
+            $0 !== closing && isAppWindow($0) && ($0.isVisible || $0.isMiniaturized || $0.isMainWindow)
         }
+        let menuOnly = UserDefaults.standard.bool(forKey: Self.showMenuBarIconKey) && !hasWindow
+        let policy: NSApplication.ActivationPolicy = menuOnly ? .accessory : .regular
+        if NSApp.activationPolicy() != policy { NSApp.setActivationPolicy(policy) }
     }
 }
 

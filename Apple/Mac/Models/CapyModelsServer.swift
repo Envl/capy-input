@@ -15,7 +15,7 @@ actor CapyModelsEngine {
     private var typoRecoveryEnabled = false
 
     private struct ProposalKey: Hashable {
-        let xiaohe: Bool
+        let layout: ChineseKeyRecovery.Layout
         let raw: String
     }
 
@@ -74,9 +74,9 @@ actor CapyModelsEngine {
         let fields = line.split(separator: "\t", omittingEmptySubsequences: false)
         guard let kind = fields.first else { return "OK" }
         switch kind {
-        case "P":
+        case "P", "P2":
             return await handlePropose(fields: fields)
-        case "E":
+        case "E", "E2":
             return await handleEvaluate(fields: fields)
         default:
             return "OK"
@@ -84,10 +84,9 @@ actor CapyModelsEngine {
     }
 
     private func handlePropose(fields: [Substring]) async -> String {
-        guard typoRecoveryEnabled, fields.count >= 3 else { return "OK" }
-        let xiaohe = fields[1] == "1"
+        guard typoRecoveryEnabled, fields.count >= 3, let layout = ChineseKeyRecovery.Layout(field: fields[1]) else { return "OK" }
         let raw = String(fields[2])
-        guard let proposals = await cachedProposals(raw: raw, xiaohe: xiaohe),
+        guard let proposals = await cachedProposals(raw: raw, layout: layout),
               !proposals.codes.isEmpty else {
             return "OK"
         }
@@ -95,8 +94,7 @@ actor CapyModelsEngine {
     }
 
     private func handleEvaluate(fields: [Substring]) async -> String {
-        guard fields.count >= 5 else { return "OK\t0\t\t\t" }
-        let xiaohe = fields[1] == "1"
+        guard fields.count >= 5, let layout = ChineseKeyRecovery.Layout(field: fields[1]) else { return "OK\t0\t\t\t" }
         let raw = String(fields[2])
         let rawBefore = String(fields[3])
         let nativeTitles = fields[4].isEmpty
@@ -105,15 +103,18 @@ actor CapyModelsEngine {
         let previewField = fields.count >= 6 ? fields[5] : Substring("")
 
         // The optional coverage mask comes from the Rime segment. Older filters omit it.
-        let exact = decoder?.candidates(raw: raw, xiaohe: xiaohe, before: rawBefore, nativeTitles: nativeTitles,
-                                        coverage: fields.count >= 7 ? fields[6] : "") ?? (nativeRanks: [], sentence: "")
+        let sentenceDecoder = layout == .microsoft ? nil : decoder
+        let exact = sentenceDecoder?.candidates(
+            raw: raw, xiaohe: layout == .xiaohe, before: rawBefore,
+            nativeTitles: nativeTitles, coverage: fields.count >= 7 ? fields[6] : ""
+        ) ?? (nativeRanks: [], sentence: "")
 
         var promotedRecoveryTitle = ""
         var promotedRecoveryCode = ""
         var extraEntries: [String] = []
 
         if typoRecoveryEnabled, !previewField.isEmpty,
-           let proposals = await cachedProposals(raw: raw, xiaohe: xiaohe),
+           let proposals = await cachedProposals(raw: raw, layout: layout),
            !proposals.codes.isEmpty {
             var previewsByCode: [String: [String]] = [:]
             for group in previewField.split(separator: "\u{1F}", omittingEmptySubsequences: true) {
@@ -126,7 +127,7 @@ actor CapyModelsEngine {
             let leadTitle = nativeTitles.first ?? ""
             if let decision = await recovery.rank(
                 raw: raw,
-                xiaohe: xiaohe,
+                layout: layout,
                 proposals: proposals,
                 leadTitle: leadTitle,
                 previews: alignedPreviews,
@@ -190,10 +191,10 @@ actor CapyModelsEngine {
         return ordered
     }
 
-    private func cachedProposals(raw: String, xiaohe: Bool) async -> ChineseKeyRecovery.Proposals? {
-        let key = ProposalKey(xiaohe: xiaohe, raw: raw)
+    private func cachedProposals(raw: String, layout: ChineseKeyRecovery.Layout) async -> ChineseKeyRecovery.Proposals? {
+        let key = ProposalKey(layout: layout, raw: raw)
         if let cached = proposalCache[key] { return cached }
-        guard let computed = await recovery.propose(raw: raw, xiaohe: xiaohe) else { return nil }
+        guard let computed = await recovery.propose(raw: raw, layout: layout) else { return nil }
         if proposalCache.count >= maxCachedProposals, let oldest = proposalOrder.first {
             proposalOrder.removeFirst()
             proposalCache.removeValue(forKey: oldest)

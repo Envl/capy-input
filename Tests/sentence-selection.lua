@@ -12,11 +12,13 @@ local function write_flags(line)
 end
 write_flags("1\t0\tfield1")
 
-local saved = {}
+local saved, db_open = {}, false
 LevelDb = function()
   return {
-    loaded = function() return true end,
-    fetch = function(_, key) return saved[key] end,
+    loaded = function() return db_open end,
+    open = function() db_open = true; return true end,
+    close = function() db_open = false end,
+    fetch = function(_, key) assert(db_open); return saved[key] end,
     update = function(_, key, value) saved[key] = value end,
   }
 end
@@ -69,10 +71,10 @@ local function session(schema_id)
     ascii = value
     option_update(ctx, "ascii_mode")
   end
-  return render, select, prefix, set_ascii
+  return render, select, prefix, set_ascii, function() filter.fini(env) end
 end
 
-local render, select = session("double_pinyin_flypy")
+local render, select, _, _, close = session("double_pinyin_flypy")
 assert(render(wrong, "")[1].text == target)
 local menu = render(homophone, "1")
 assert(menu[1].text == homophone and menu[2].type == "capy_sentence")
@@ -80,7 +82,10 @@ assert(next(saved) == nil)
 select(menu, 2)
 -- Reopen the filter, then explicitly switch the preference back to the native phrase.
 render, select = session("double_pinyin_flypy")
+close()
+assert(not db_open)
 menu = render(homophone, "1")
+assert(db_open)
 assert(menu[1].text == target and menu[2].type == "user_phrase")
 assert(session("wanxiang_flypy")(homophone, "1")[1].text == homophone)
 select(menu, 2)

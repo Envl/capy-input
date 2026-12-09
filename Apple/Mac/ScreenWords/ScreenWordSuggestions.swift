@@ -67,9 +67,13 @@ final class ScreenWordSuggestions: NSObject, ObservableObject {
     }
 
     @objc private func resumeIfEnabled() {
-        guard isEnabled, monitor == nil else { return }
+        guard isEnabled else { return }
         needsPermission = !CGPreflightScreenCaptureAccess()
-        guard !needsPermission else { return }
+        if needsPermission {
+            if monitor != nil { disarm() }
+            return
+        }
+        guard monitor == nil else { return }
         do { try arm() }
         catch { fail(error) }
     }

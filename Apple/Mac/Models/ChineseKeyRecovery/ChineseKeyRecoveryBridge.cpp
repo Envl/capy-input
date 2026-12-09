@@ -1,5 +1,5 @@
 #include "ChineseKeyRecoveryBridge.h"
-#include "../ChineseContextModel/ChineseContextInference.h"
+#include "../../../../Libraries/CapyInference/CapyUnifiedInference.h"
 #include "winner_v5_weights.h"
 
 #include <algorithm>
@@ -194,6 +194,47 @@ bool loadTeacherVocabJson(const char *path, std::unordered_map<uint32_t, int32_t
     return idx == 12288;
 }
 
+// The model scores syllable IDs. Only the spellings and keyboard distances
+// change for Microsoft Double Pinyin (including the semicolon key for -ing).
+std::vector<std::string> microsoftSpellings(std::string_view syllable) {
+    static const std::unordered_map<std::string_view, char> finals = {
+        {"iu",'q'}, {"ia",'w'}, {"ua",'w'}, {"er",'r'}, {"uan",'r'}, {"van",'r'},
+        {"ue",'t'}, {"ve",'t'}, {"v",'y'}, {"uai",'y'}, {"uo",'o'}, {"un",'p'},
+        {"vn",'p'}, {"ong",'s'}, {"iong",'s'}, {"iang",'d'}, {"uang",'d'},
+        {"en",'f'}, {"eng",'g'}, {"ang",'h'}, {"ian",'m'}, {"an",'j'},
+        {"iao",'c'}, {"ao",'k'}, {"ai",'l'}, {"ei",'z'}, {"ie",'x'},
+        {"ui",'v'}, {"ou",'b'}, {"in",'n'}, {"ing",';'}
+    };
+    if (syllable.empty()) return {};
+    const char first = syllable.front();
+    bool zero = first == 'a' || first == 'e' || first == 'o';
+    bool digraph = syllable.size() >= 2 && syllable[1] == 'h' &&
+        (first == 'z' || first == 'c' || first == 's');
+    char initial = zero ? 'o' : first;
+    if (digraph) initial = first == 'z' ? 'v' : (first == 'c' ? 'i' : 'u');
+    auto final = syllable.substr(zero ? 0 : (digraph ? 2 : 1));
+    auto it = finals.find(final);
+    if (it == finals.end() && (final.size() != 1 || final[0] < 'a' || final[0] > 'z')) return {};
+    char key = it == finals.end() ? final[0] : it->second;
+    std::vector<std::string> result{std::string{initial, key}};
+    if (zero && first != 'o') result.push_back(std::string{first, key});
+    if (key == 't') result.push_back(std::string{initial, 'v'});
+    if (final == "u" && std::string_view("jqxy").find(initial) != std::string_view::npos)
+        result.push_back(std::string{initial, 'y'});
+    return result;
+}
+
+constexpr int keyCount = 27;
+constexpr std::string_view keyboardKeys = "abcdefghijklmnopqrstuvwxyz;";
+inline int keyIndex(char key) { return key == ';' ? 26 : key - 'a'; }
+
+bool validKeys(std::string_view raw, int layout) {
+    return layout >= CapyRecoveryFullPinyin && layout <= CapyRecoveryMicrosoft &&
+        std::all_of(raw.begin(), raw.end(), [layout](char c) {
+            return (c >= 'a' && c <= 'z') || (layout == CapyRecoveryMicrosoft && c == ';');
+        });
+}
+
 struct MmapPhoneticModel {
     MappedFile file;
     std::vector<std::string> full{""};
@@ -360,6 +401,7 @@ struct MmapCharacterModel {
     const uint32_t *posOffsets = nullptr;
     const uint16_t *phraseHetIds = nullptr;
 
+    std::vector<std::vector<std::string>> microsoftCodes;
     MmapTwoEditView fullTwo;
     MmapTwoEditView shortTwo;
 
@@ -436,7 +478,14 @@ struct MmapCharacterModel {
             return v.nodeCount > 0;
         };
         if (!loadTwo(fullTwo) || !loadTwo(shortTwo)) return false;
-        return pos == file.size;
+        if (pos != file.size) return false;
+        microsoftCodes.reserve(numSyllables);
+        for (uint32_t i = 0; i < numSyllables; ++i) {
+            const auto &r = syllables[i];
+            if (static_cast<uint32_t>(r.fullOff) + r.fullLen > sylBlobBytes) return false;
+            microsoftCodes.push_back(microsoftSpellings({sylBlob + r.fullOff, r.fullLen}));
+        }
+        return true;
     }
 
     inline uint32_t countGram(uint64_t id) const {
@@ -467,12 +516,21 @@ struct MmapCharacterModel {
         return sum;
     }
 
-    inline std::string_view sylCode(uint16_t id, bool xh) const {
+    inline std::string_view sylCode(uint16_t id, int layout) const {
         if (id >= numSyllables) return {};
         const auto &r = syllables[id];
-        return xh
+        if (layout == CapyRecoveryMicrosoft)
+            return microsoftCodes[id].empty() ? std::string_view{} : std::string_view(microsoftCodes[id].front());
+        return layout == CapyRecoveryXiaohe
             ? (r.shortLen ? std::string_view(sylBlob + r.shortOff, r.shortLen) : std::string_view{})
             : std::string_view(sylBlob + r.fullOff, r.fullLen);
+    }
+
+    bool matchesCode(uint16_t id, std::string_view typed, int layout) const {
+        if (id >= numSyllables) return false;
+        if (layout != CapyRecoveryMicrosoft) return typed == sylCode(id, layout);
+        const auto &codes = microsoftCodes[id];
+        return std::find(codes.begin(), codes.end(), typed) != codes.end();
     }
 
     inline int nextTrie(uint32_t node, uint32_t cp) const {
@@ -516,7 +574,7 @@ struct MmapCharacterModel {
         }
     }
 
-    bool matchesFull(std::string_view raw, const std::vector<uint32_t> &cps, bool xh) const {
+    bool matchesFull(std::string_view raw, const std::vector<uint32_t> &cps, int layout) const {
         if (cps.empty() || raw.size() > 96) return false;
         for (uint32_t cp : cps) if (cp < kCjkStart || cp >= kCjkEnd) return false;
         std::array<uint8_t, 97> ends{};
@@ -527,8 +585,8 @@ struct MmapCharacterModel {
             bool any = false;
             for (size_t pos = 0; pos <= raw.size(); ++pos) if (ends[pos]) {
                 for (const uint16_t *p = b; p != e; ++p) {
-                    auto code = sylCode(*p, xh);
-                    if (!code.empty() && pos + code.size() <= raw.size() && raw.compare(pos, code.size(), code) == 0) {
+                    auto code = sylCode(*p, layout);
+                    if (!code.empty() && pos + code.size() <= raw.size() && matchesCode(*p, raw.substr(pos, code.size()), layout)) {
                         next[pos + code.size()] = 1;
                         any = true;
                     }
@@ -541,8 +599,8 @@ struct MmapCharacterModel {
         return ok && ends[raw.size()] != 0;
     }
 
-    bool matchesFullAnyHet(std::string_view raw, const std::vector<uint32_t> &cps, bool xh) const {
-        if (matchesFull(raw, cps, xh)) return true;
+    bool matchesFullAnyHet(std::string_view raw, const std::vector<uint32_t> &cps, int layout) const {
+        if (matchesFull(raw, cps, layout)) return true;
         if (cps.empty() || raw.size() > 96) return false;
         for (uint32_t cp : cps) if (cp < kCjkStart || cp >= kCjkEnd) return false;
         std::array<uint8_t, 97> ends{};
@@ -555,8 +613,8 @@ struct MmapCharacterModel {
             bool any = false;
             for (size_t pos = 0; pos <= raw.size(); ++pos) if (ends[pos]) {
                 for (const uint16_t *p = b; p != e; ++p) {
-                    auto code = sylCode(*p, xh);
-                    if (!code.empty() && pos + code.size() <= raw.size() && raw.compare(pos, code.size(), code) == 0) {
+                    auto code = sylCode(*p, layout);
+                    if (!code.empty() && pos + code.size() <= raw.size() && matchesCode(*p, raw.substr(pos, code.size()), layout)) {
                         next[pos + code.size()] = 1;
                         any = true;
                     }
@@ -568,7 +626,7 @@ struct MmapCharacterModel {
         return ends[raw.size()] != 0;
     }
 
-    bool explainsAbbr(std::string_view raw, const std::vector<uint32_t> &cps, bool xh) const {
+    bool explainsAbbr(std::string_view raw, const std::vector<uint32_t> &cps, int layout) const {
         if (cps.empty() || raw.size() > 96) return false;
         for (uint32_t cp : cps) if (cp < kCjkStart || cp >= kCjkEnd) return false;
         std::array<uint8_t, 97> ends{};
@@ -579,9 +637,9 @@ struct MmapCharacterModel {
             bool any = false;
             for (size_t pos = 0; pos <= raw.size(); ++pos) if (ends[pos]) {
                 for (const uint16_t *p = b; p != e; ++p) {
-                    auto code = sylCode(*p, xh);
+                    auto code = sylCode(*p, layout);
                     if (code.empty()) continue;
-                    if (pos + code.size() <= raw.size() && raw.compare(pos, code.size(), code) == 0) {
+                    if (pos + code.size() <= raw.size() && matchesCode(*p, raw.substr(pos, code.size()), layout)) {
                         next[pos + code.size()] = 1;
                         any = true;
                     }
@@ -598,7 +656,7 @@ struct MmapCharacterModel {
         return ok && ends[raw.size()] != 0;
     }
 
-    bool explainsMixed(std::string_view raw, const std::vector<uint32_t> &cps, bool xh) const {
+    bool explainsMixed(std::string_view raw, const std::vector<uint32_t> &cps, int layout) const {
         if (cps.empty()) return false;
         bool hasA = false, hasH = false;
         for (uint32_t cp : cps) {
@@ -637,13 +695,13 @@ struct MmapCharacterModel {
                     }
                     if (me > k) {
                         for (uint32_t p = vs; p < ve; ++p) {
-                            auto code = sylCode(phraseHetIds[posOffsets[p]], xh);
+                            auto code = sylCode(phraseHetIds[posOffsets[p]], layout);
                             if (code.empty()) return false;
                             built.append(code);
                         }
                         k = me;
                     } else {
-                        auto code = sylCode(charLazy[cps[k] - kCjkStart], xh);
+                        auto code = sylCode(charLazy[cps[k] - kCjkStart], layout);
                         if (code.empty()) return false;
                         built.append(code);
                         ++k;
@@ -656,33 +714,33 @@ struct MmapCharacterModel {
 };
 
 inline int keyDistSq(char a, char b) {
-    static const std::array<std::pair<int, int>, 26> coord = []() {
-        std::array<std::pair<int, int>, 26> pts{};
-        const char *rows[3] = {"qwertyuiop", "asdfghjkl", "zxcvbnm"};
+    static const std::array<std::pair<int, int>, keyCount> coord = []() {
+        std::array<std::pair<int, int>, keyCount> pts{};
+        const char *rows[3] = {"qwertyuiop", "asdfghjkl;", "zxcvbnm"};
         const int off[3] = {0, 1, 3};
         for (int j = 0; j < 3; ++j) {
             for (int i = 0; rows[j][i] != '\0'; ++i) {
-                pts[rows[j][i] - 'a'] = {4 * i + off[j], 4 * j};
+                pts[keyIndex(rows[j][i])] = {4 * i + off[j], 4 * j};
             }
         }
         return pts;
     }();
-    auto [x, y] = coord[a - 'a'];
-    auto [u, v] = coord[b - 'a'];
+    auto [x, y] = coord[keyIndex(a)];
+    auto [u, v] = coord[keyIndex(b)];
     return (x - u) * (x - u) + (y - v) * (y - v);
 }
 
 struct KeyTables {
-    std::array<std::vector<std::pair<char, double>>, 26> neigh;
-    std::array<std::array<uint8_t, 26>, 26> isNeigh{};
+    std::array<std::vector<std::pair<char, double>>, keyCount> neigh;
+    std::array<std::array<uint8_t, keyCount>, keyCount> isNeigh{};
     KeyTables() {
-        for (int a = 0; a < 26; ++a) {
-            for (int b = 0; b < 26; ++b) {
+        for (int a = 0; a < keyCount; ++a) {
+            for (int b = 0; b < keyCount; ++b) {
                 if (a == b) continue;
-                int d2 = keyDistSq(static_cast<char>('a' + a), static_cast<char>('a' + b));
+                int d2 = keyDistSq(keyboardKeys[a], keyboardKeys[b]);
                 if (d2 <= 26) {
                     isNeigh[a][b] = 1;
-                    neigh[a].push_back({static_cast<char>('a' + b), d2 <= 17 ? 0.0 : 0.35});
+                    neigh[a].push_back({keyboardKeys[b], d2 <= 17 ? 0.0 : 0.35});
                 }
             }
         }
@@ -783,7 +841,7 @@ inline void topUnique(std::vector<Reading> &v, size_t cap) {
 }
 
 struct TrieNode {
-    std::array<int, 26> children{};
+    std::array<int, keyCount> children{};
     std::vector<int> ids;
 };
 
@@ -804,32 +862,37 @@ struct Scratch {
 struct Decoder {
     const MmapPhoneticModel &model;
     std::vector<TrieNode> trie{1};
-    std::array<std::vector<int>, 26> initials;
-    const std::vector<std::string> &codes;
-    bool shortLayout;
-    std::array<std::array<uint8_t, 26>, 26> validPair{};
+    std::array<std::vector<int>, keyCount> initials;
+    std::vector<std::string> codes;
+    std::array<std::array<uint8_t, keyCount>, keyCount> validPair{};
 
     struct Ent {
         double score = kImpossible;
         int a = 0, b = 0, syl = 0;
     };
 
-    Decoder(const MmapPhoneticModel &m, bool isShort)
-        : model(m), codes(isShort ? m.shortCode : m.full), shortLayout(isShort) {
+    Decoder(const MmapPhoneticModel &m, int layout) : model(m), codes(m.full.size()) {
         for (int id = 1; id < static_cast<int>(codes.size()); ++id) {
-            int n = 0;
-            for (char c : codes[id]) {
-                int k = c - 'a';
-                if (!trie[n].children[k]) {
-                    trie[n].children[k] = static_cast<int>(trie.size());
-                    trie.emplace_back();
+            auto spellings = layout == CapyRecoveryMicrosoft ? microsoftSpellings(m.full[id])
+                : std::vector<std::string>{layout == CapyRecoveryXiaohe ? m.shortCode[id] : m.full[id]};
+            if (spellings.empty()) continue;
+            codes[id] = spellings.front();
+            for (const auto &code : spellings) {
+                int n = 0;
+                for (char c : code) {
+                    int k = keyIndex(c);
+                    if (!trie[n].children[k]) {
+                        trie[n].children[k] = static_cast<int>(trie.size());
+                        trie.emplace_back();
+                    }
+                    n = trie[n].children[k];
                 }
-                n = trie[n].children[k];
-            }
-            trie[n].ids.push_back(id);
-            if (codes[id].size() > 1) initials[codes[id][0] - 'a'].push_back(id);
-            if (isShort && codes[id].size() == 2) {
-                validPair[codes[id][0] - 'a'][codes[id][1] - 'a'] = 1;
+                trie[n].ids.push_back(id);
+                if (code.size() > 1) {
+                    auto &ids = initials[keyIndex(code[0])];
+                    if (ids.empty() || ids.back() != id) ids.push_back(id);
+                }
+                if (code.size() == 2) validPair[keyIndex(code[0])][keyIndex(code[1])] = 1;
             }
         }
     }
@@ -838,7 +901,7 @@ struct Decoder {
     inline void each(const char *s, int len, int i, F visit) const {
         int n = 0;
         for (int j = i; j < len; ++j) {
-            n = trie[n].children[s[j] - 'a'];
+            n = trie[n].children[keyIndex(s[j])];
             if (!n) break;
             for (int id : trie[n].ids) visit(j + 1, id);
         }
@@ -852,7 +915,7 @@ struct Decoder {
             const auto p = best[i];
             int n = 0;
             for (int j = i; j < len; ++j) {
-                n = trie[n].children[s[j] - 'a'];
+                n = trie[n].children[keyIndex(s[j])];
                 if (!n) break;
                 for (int id : trie[n].ids) {
                     double sc = p.score + model.score(p.a, p.b, id);
@@ -874,7 +937,7 @@ struct Decoder {
             const auto p = best[i];
             int n = 0;
             for (int j = i; j < len; ++j) {
-                n = trie[n].children[s[j] - 'a'];
+                n = trie[n].children[keyIndex(s[j])];
                 if (!n) break;
                 if (j + 1 > resumePos) {
                     for (int id : trie[n].ids) {
@@ -991,7 +1054,7 @@ struct Decoder {
                     each(raw.data(), L, i, [&](int e, int id) { adv(e, id, false); });
                 }
                 if (pat == Pattern::initials || pat == Pattern::mixed || pPar == 1) {
-                    for (int id : initials[raw[i] - 'a']) adv(i + 1, id, true);
+                    for (int id : initials[keyIndex(raw[i])]) adv(i + 1, id, true);
                     if (pat != Pattern::mixed) {
                         each(raw.data(), L, i, [&](int e, int id) { if (e == i + 1) adv(e, id, false); });
                     }
@@ -1128,43 +1191,19 @@ struct CapyKeyRecovery {
     MmapCharacterModel characters;
     std::unique_ptr<Decoder> fullDecoder;
     std::unique_ptr<Decoder> shortDecoder;
+    std::unique_ptr<Decoder> microsoftDecoder;
     mutable Scratch scratch;
-    mutable CapyContextTeacher *teacher = nullptr;
-    std::unordered_map<uint32_t, int32_t> teacherVocab;
-
-    ~CapyKeyRecovery() {
-        if (teacher) {
-            capy_context_teacher_close(teacher);
-            teacher = nullptr;
-        }
-    }
 };
 
-extern "C" CapyKeyRecovery *capy_key_recovery_open_with_teacher(
-    const char *phonetic_path,
-    const char *characters_path,
-    const char *teacher_bin_path,
-    const char *teacher_vocab_path
-) {
+extern "C" CapyKeyRecovery *capy_key_recovery_open(const char *phonetic_path, const char *characters_path) {
     auto holder = std::make_unique<CapyKeyRecovery>();
     if (!holder->phonetic.load(phonetic_path) || !holder->characters.load(characters_path)) {
         return nullptr;
     }
-    holder->fullDecoder = std::make_unique<Decoder>(holder->phonetic, false);
-    holder->shortDecoder = std::make_unique<Decoder>(holder->phonetic, true);
-    if (teacher_bin_path && *teacher_bin_path && teacher_vocab_path && *teacher_vocab_path) {
-        if (loadTeacherVocabJson(teacher_vocab_path, holder->teacherVocab)) {
-            holder->teacher = capy_context_teacher_open(teacher_bin_path);
-            if (!holder->teacher) {
-                holder->teacherVocab.clear();
-            }
-        }
-    }
+    holder->fullDecoder = std::make_unique<Decoder>(holder->phonetic, CapyRecoveryFullPinyin);
+    holder->shortDecoder = std::make_unique<Decoder>(holder->phonetic, CapyRecoveryXiaohe);
+    holder->microsoftDecoder = std::make_unique<Decoder>(holder->phonetic, CapyRecoveryMicrosoft);
     return holder.release();
-}
-
-extern "C" CapyKeyRecovery *capy_key_recovery_open(const char *phonetic_path, const char *characters_path) {
-    return capy_key_recovery_open_with_teacher(phonetic_path, characters_path, nullptr, nullptr);
 }
 
 extern "C" void capy_key_recovery_close(CapyKeyRecovery *model) {
@@ -1174,21 +1213,19 @@ extern "C" void capy_key_recovery_close(CapyKeyRecovery *model) {
 extern "C" int capy_key_recovery_propose(
     const CapyKeyRecovery *model,
     const char *raw_cstr,
-    int xiaohe_flag,
+    int layout,
     CapyKeyRecoveryProposals *out
 ) {
     if (!model || !raw_cstr || !out) return 0;
     std::memset(out, 0, sizeof(*out));
     const size_t len = std::strlen(raw_cstr);
     if (len < 1 || len > 80) return 0;
-    for (size_t i = 0; i < len; ++i) {
-        if (raw_cstr[i] < 'a' || raw_cstr[i] > 'z') return 0;
-    }
-    const bool xiaohe = (xiaohe_flag != 0);
+    if (!validKeys(std::string_view(raw_cstr, len), layout)) return 0;
+    const bool doublePinyin = layout != CapyRecoveryFullPinyin;
     const std::string raw(raw_cstr, len);
     const int L = static_cast<int>(len);
-    const Decoder &dec = xiaohe ? *model->shortDecoder : *model->fullDecoder;
-    const MmapTwoEditView &twoView = xiaohe ? model->characters.shortTwo : model->characters.fullTwo;
+    const Decoder &dec = layout == CapyRecoveryMicrosoft ? *model->microsoftDecoder :
+        (doublePinyin ? *model->shortDecoder : *model->fullDecoder);
     Scratch &sc = model->scratch;
 
     std::array<Decoder::Ent, 100> prefix;
@@ -1201,13 +1238,13 @@ extern "C" int capy_key_recovery_propose(
 
     char buf[100];
     std::vector<Reading> sameLen, dels, ins;
-    if (!xiaohe || (L % 2 != 0)) {
+    if (!doublePinyin || (L % 2 != 0)) {
         if (L > 1) {
             for (int i = 0; i < L; ++i) {
                 char ch = raw[i];
                 bool rep = (i > 0 && raw[i - 1] == ch) || (i + 1 < L && raw[i + 1] == ch);
-                bool adj = (i > 0 && kKeys.isNeigh[raw[i - 1] - 'a'][ch - 'a']) ||
-                           (i + 1 < L && kKeys.isNeigh[raw[i + 1] - 'a'][ch - 'a']);
+                bool adj = (i > 0 && kKeys.isNeigh[keyIndex(raw[i - 1])][keyIndex(ch)]) ||
+                           (i + 1 < L && kKeys.isNeigh[keyIndex(raw[i + 1])][keyIndex(ch)]);
                 double dc = rep ? 0.25 : (adj ? 0.45 : 0.70);
                 if (i > 0) std::memcpy(buf, raw.data(), i);
                 if (i + 1 < L) std::memcpy(buf + i, raw.data() + i + 1, L - i - 1);
@@ -1216,14 +1253,15 @@ extern "C" int capy_key_recovery_propose(
             }
         }
     }
-    if (!xiaohe || (L % 2 == 0)) {
+    if (!doublePinyin || (L % 2 == 0)) {
         std::memcpy(buf, raw.data(), L);
         for (int i = 0; i < L; ++i) {
             char orig = raw[i];
-            for (auto [c, cc] : kKeys.neigh[orig - 'a']) {
-                if (xiaohe) {
-                    if ((i & 1) == 0 && !dec.validPair[c - 'a'][raw[i + 1] - 'a']) continue;
-                    if ((i & 1) == 1 && !dec.validPair[raw[i - 1] - 'a'][c - 'a']) continue;
+            for (auto [c, cc] : kKeys.neigh[keyIndex(orig)]) {
+                if (c == ';' && layout != CapyRecoveryMicrosoft) continue;
+                if (doublePinyin) {
+                    if ((i & 1) == 0 && !dec.validPair[keyIndex(c)][keyIndex(raw[i + 1])]) continue;
+                    if ((i & 1) == 1 && !dec.validPair[keyIndex(raw[i - 1])][keyIndex(c)]) continue;
                 }
                 buf[i] = c;
                 auto [s, syl] = dec.literalFromPrefix(buf, L, i, prefix);
@@ -1234,10 +1272,10 @@ extern "C" int capy_key_recovery_propose(
                 buf[i] = raw[i + 1];
                 buf[i + 1] = orig;
                 bool okSw = true;
-                if (xiaohe) {
-                    if ((i & 1) == 0) okSw = dec.validPair[buf[i] - 'a'][buf[i + 1] - 'a'] != 0;
-                    else okSw = dec.validPair[buf[i - 1] - 'a'][buf[i] - 'a'] &&
-                                dec.validPair[buf[i + 1] - 'a'][buf[i + 2] - 'a'];
+                if (doublePinyin) {
+                    if ((i & 1) == 0) okSw = dec.validPair[keyIndex(buf[i])][keyIndex(buf[i + 1])] != 0;
+                    else okSw = dec.validPair[keyIndex(buf[i - 1])][keyIndex(buf[i])] &&
+                                dec.validPair[keyIndex(buf[i + 1])][keyIndex(buf[i + 2])];
                 }
                 if (okSw) {
                     auto [s, syl] = dec.literalFromPrefix(buf, L, i, prefix);
@@ -1248,14 +1286,15 @@ extern "C" int capy_key_recovery_propose(
             }
         }
     }
-    if (!xiaohe || (L % 2 != 0)) {
+    if (!doublePinyin || (L % 2 != 0)) {
         for (int i = 0; i <= L; ++i) {
             if (i > 0) std::memcpy(buf, raw.data(), i);
             if (i < L) std::memcpy(buf + i + 1, raw.data() + i, L - i);
-            for (char c = 'a'; c <= 'z'; ++c) {
-                if (xiaohe) {
-                    if ((i & 1) == 0 && i < L && !dec.validPair[c - 'a'][raw[i] - 'a']) continue;
-                    if ((i & 1) == 1 && !dec.validPair[raw[i - 1] - 'a'][c - 'a']) continue;
+            for (char c : keyboardKeys) {
+                if (c == ';' && layout != CapyRecoveryMicrosoft) continue;
+                if (doublePinyin) {
+                    if ((i & 1) == 0 && i < L && !dec.validPair[keyIndex(c)][keyIndex(raw[i])]) continue;
+                    if ((i & 1) == 1 && !dec.validPair[keyIndex(raw[i - 1])][keyIndex(c)]) continue;
                 }
                 buf[i] = c;
                 auto [s, syl] = dec.literalFromPrefix(buf, L + 1, i, prefix);
@@ -1272,7 +1311,12 @@ extern "C" int capy_key_recovery_propose(
     auto abbrIni = dec.abbreviations(raw, 0.8, Pattern::initials, sc, kBeamWidth, kTopK);
     abbrReg.insert(abbrReg.end(), std::make_move_iterator(abbrIni.begin()), std::make_move_iterator(abbrIni.end()));
     topUnique(abbrReg, kTopK);
-    auto two = dec.twoEdits(twoView, raw, sc, kBeamWidth, kTopK);
+    // The bundled two-edit indexes encode physical keys for their original layouts.
+    std::vector<Reading> two;
+    if (layout != CapyRecoveryMicrosoft) {
+        const auto &view = doublePinyin ? model->characters.shortTwo : model->characters.fullTwo;
+        two = dec.twoEdits(view, raw, sc, kBeamWidth, kTopK);
+    }
 
     std::array<std::vector<Reading>, 6> groups = {
         std::move(sameLen), std::move(dels), std::move(ins),
@@ -1286,8 +1330,8 @@ extern "C" int capy_key_recovery_propose(
     static const double prPyLeg[6] = {0.0, -1.0, 1.5, -3.5, 0.0, -8.0};
     static const double prPyIll[6] = {0.0, 0.5, 1.5, -2.0, 3.0, -7.0};
     static const double rdZero[6] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
-    const double *pr = xiaohe ? (isLeg ? prXhLeg : prXhIll) : (isLeg ? prPyLeg : prPyIll);
-    const double *rd = (xiaohe && !isLeg) ? rdXhIll : rdZero;
+    const double *pr = doublePinyin ? (isLeg ? prXhLeg : prXhIll) : (isLeg ? prPyLeg : prPyIll);
+    const double *rd = (doublePinyin && !isLeg) ? rdXhIll : rdZero;
     const int lim = isLeg ? 4 : 6;
 
     std::unordered_map<std::string, double> scRaw, scDisc;
@@ -1343,7 +1387,7 @@ extern "C" int capy_key_recovery_propose(
 static int rankImpl(
     const CapyKeyRecovery *model,
     const char *raw_cstr,
-    int xiaohe_flag,
+    int layout,
     const CapyKeyRecoveryProposals *proposals,
     const char *lead_title,
     const char * const *preview_titles,
@@ -1360,9 +1404,9 @@ static int rankImpl(
     if (out_batch) std::memset(out_batch, 0, sizeof(*out_batch));
     if (proposals->shortlist_count <= 0 || proposals->option_count <= 0) return out_batch ? 2 : 1;
 
-    const bool xiaohe = (xiaohe_flag != 0);
+    const bool doublePinyin = layout != CapyRecoveryFullPinyin;
     const std::string raw(raw_cstr);
-    if (raw.size() < 3 || raw.size() > 80) return out_batch ? 2 : 1;
+    if (raw.size() < 3 || raw.size() > 80 || !validKeys(raw, layout)) return out_batch ? 2 : 1;
     const auto &chars = model->characters;
     const std::string lead(lead_title);
 
@@ -1371,11 +1415,11 @@ static int rankImpl(
     bool leadAllHan = leadValid && !leadCps.empty() && std::all_of(leadCps.begin(), leadCps.end(), [](uint32_t cp) {
         return cp >= kCjkStart && cp < kCjkEnd;
     });
-    if (leadValid && !leadCps.empty() && chars.explainsMixed(raw, leadCps, xiaohe)) {
+    if (leadValid && !leadCps.empty() && chars.explainsMixed(raw, leadCps, layout)) {
         return out_batch ? 2 : 1;
     }
-    bool isFull = leadValid && !leadCps.empty() && chars.matchesFullAnyHet(raw, leadCps, xiaohe);
-    bool isAbbr = leadValid && !leadCps.empty() && chars.explainsAbbr(raw, leadCps, xiaohe);
+    bool isFull = leadValid && !leadCps.empty() && chars.matchesFullAnyHet(raw, leadCps, layout);
+    bool isAbbr = leadValid && !leadCps.empty() && chars.explainsAbbr(raw, leadCps, layout);
     bool isLeg = proposals->literal_score > -1e5;
 
     std::vector<std::string_view> nativeList;
@@ -1420,7 +1464,7 @@ static int rankImpl(
             if (!tPtr || *tPtr == '\0') continue;
             std::string title(tPtr);
             std::vector<uint32_t> cps;
-            if (!decodeUtf8(title, cps) || !chars.matchesFull(code, cps, xiaohe)) continue;
+            if (!decodeUtf8(title, cps) || !chars.matchesFull(code, cps, layout)) continue;
             double h16 = chars.scoreCharacters(cps) / static_cast<double>(cps.size() + 1);
             double s1 = optScore + s1Bias[ci] + 3.0 * h16 - 2.0 * rk +
                         ((ci == 1 || ci == 2) ? 2.5 * (static_cast<int>(code.size()) - static_cast<int>(raw.size())) : 0.0);
@@ -1496,7 +1540,7 @@ static int rankImpl(
         emitExtras(cands, false);
         return out_batch ? 2 : 1;
     }
-    if (!out_batch && !hasExternalTeacher && !model->teacher) {
+    if (!out_batch && !hasExternalTeacher) {
         emitExtras(cands, false);
         return 1;
     }
@@ -1531,75 +1575,16 @@ static int rankImpl(
         return 1;
     }
     if (!seqs.empty()) {
-        if (hasExternalTeacher) {
-            if (!external_stats || !external_unks || external_count != static_cast<int32_t>(seqs.size())) {
-                emitExtras(cands, false);
-                return 1;
-            }
-            for (size_t r = 0; r < seqs.size(); ++r) {
-                if (targets[r] == -1) {
-                    leadTs = external_stats[r];
-                } else {
-                    cands[targets[r]].ts = external_stats[r];
-                    cands[targets[r]].unkCount = external_unks[r];
-                }
-            }
-        } else {
-            const int32_t bos[1] = {2};
-            const auto &vocab = model->teacherVocab;
-            auto scoreOne = [&](const std::vector<uint32_t> &cps, CapyContextTeacherStats &outSt, int &unkOut) {
-                unkOut = 0;
-                if (cps.empty() || cps.size() > 32) {
-                    outSt = {-12.0f, -12.0f * static_cast<float>(std::max(1, static_cast<int>(cps.size()))), -16.0f, -15.0f, -12.0f, -12.0f};
-                    return;
-                }
-                int32_t toks[32];
-                int32_t sz[1] = {static_cast<int32_t>(cps.size())};
-                for (size_t i = 0; i < cps.size(); ++i) {
-                    auto vit = vocab.find(cps[i]);
-                    if (vit == vocab.end()) {
-                        toks[i] = 1;
-                        unkOut++;
-                    } else {
-                        toks[i] = vit->second;
-                    }
-                }
-                if (!capy_context_teacher_score_stats(model->teacher, bos, 1, toks, sz, 1, cps.size(), &outSt)) {
-                    outSt = {-12.0f, -12.0f * static_cast<float>(cps.size()), -16.0f, -15.0f, -12.0f, -12.0f};
-                }
-            };
-            const size_t B = seqs.size();
-            size_t stride = 1;
-            for (auto *p : seqs) stride = std::max(stride, p->size());
-            std::vector<int32_t> bodies(B * stride, 0);
-            int32_t sizes[8];
-            int unks[8] = {0};
-            for (size_t r = 0; r < B; ++r) {
-                sizes[r] = static_cast<int32_t>(seqs[r]->size());
-                for (size_t col = 0; col < seqs[r]->size(); ++col) {
-                    auto vit = vocab.find((*seqs[r])[col]);
-                    if (vit == vocab.end()) {
-                        bodies[r * stride + col] = 1;
-                        unks[r]++;
-                    } else {
-                        bodies[r * stride + col] = vit->second;
-                    }
-                }
-            }
-            CapyContextTeacherStats batchSt[8];
-            if (capy_context_teacher_score_stats(model->teacher, bos, 1, bodies.data(), sizes, B, stride, batchSt)) {
-                for (size_t r = 0; r < B; ++r) {
-                    if (targets[r] == -1) {
-                        leadTs = batchSt[r];
-                    } else {
-                        cands[targets[r]].ts = batchSt[r];
-                        cands[targets[r]].unkCount = unks[r];
-                    }
-                }
+        if (!external_stats || !external_unks || external_count != static_cast<int32_t>(seqs.size())) {
+            emitExtras(cands, false);
+            return 1;
+        }
+        for (size_t r = 0; r < seqs.size(); ++r) {
+            if (targets[r] == -1) {
+                leadTs = external_stats[r];
             } else {
-                int du = 0;
-                if (leadAllHan && !leadCps.empty() && leadCps.size() <= 32) scoreOne(leadCps, leadTs, du);
-                for (auto &c : cands) scoreOne(c.cps, c.ts, c.unkCount);
+                cands[targets[r]].ts = external_stats[r];
+                cands[targets[r]].unkCount = external_unks[r];
             }
         }
     }
@@ -1672,7 +1657,7 @@ static int rankImpl(
         f[24] = static_cast<float>(kswap);
         f[25] = kd2 / 25.0f;
         f[26] = static_cast<float>(static_cast<int>(c.code.size()) - static_cast<int>(raw.size()));
-        f[27] = xiaohe ? 1.0f : 0.0f;
+        f[27] = doublePinyin ? 1.0f : 0.0f;
         f[28] = isLeg ? 1.0f : 0.0f;
         f[29] = static_cast<float>(c.cps.size());
         float denom = static_cast<float>(std::max(1, n - 1));
@@ -1711,7 +1696,7 @@ static int rankImpl(
             f[50] = c.ts.min_tok - leadTs.min_tok;
             f[51] = (c.ts.sum - leadTs.sum) / static_cast<float>(chgCh);
             f[52] = static_cast<float>(c.h16 - leadH16All);
-            f[53] = xiaohe ? 0.0f : fuzzyPinyinEdit(raw, c.code);
+            f[53] = doublePinyin ? 0.0f : fuzzyPinyinEdit(raw, c.code);
         }
         c.s2Score = ckr_v5::evalStage2(f);
     }
@@ -1780,7 +1765,7 @@ static int rankImpl(
         g[33] = isFull ? 1.0f : 0.0f;
         g[34] = isAbbr ? 1.0f : 0.0f;
         g[35] = leadAllHan ? 1.0f : 0.0f;
-        g[36] = xiaohe ? 1.0f : 0.0f;
+        g[36] = doublePinyin ? 1.0f : 0.0f;
         g[37] = static_cast<float>(raw.size());
         g[38] = static_cast<float>(b.cps.size());
         g[39] = 0.0f;
@@ -1813,7 +1798,7 @@ static int rankImpl(
         g[58] = (chgCh == 2) ? 1.0f : 0.0f;
         g[59] = (chgCh >= static_cast<int>(b.cps.size())) ? 1.0f : 0.0f;
 
-        int reg = !isLeg ? (isAbbr ? 1 : 0) : (!isFull ? 2 : (xiaohe ? 3 : 4));
+        int reg = !isLeg ? (isAbbr ? 1 : 0) : (!isFull ? 2 : (doublePinyin ? 3 : 4));
         float gScore = ckr_v5::evalStage3(g);
         if (gScore > ckr_v5::kStage3Thrs[reg]) promote = true;
     }
@@ -1825,7 +1810,7 @@ static int rankImpl(
 extern "C" int capy_key_recovery_prepare_teacher(
     const CapyKeyRecovery *model,
     const char *raw_cstr,
-    int xiaohe_flag,
+    int layout,
     const CapyKeyRecoveryProposals *proposals,
     const char *lead_title,
     const char * const *preview_titles,
@@ -1836,7 +1821,7 @@ extern "C" int capy_key_recovery_prepare_teacher(
 ) {
     if (!out_batch) return 0;
     return rankImpl(
-        model, raw_cstr, xiaohe_flag, proposals, lead_title, preview_titles,
+        model, raw_cstr, layout, proposals, lead_title, preview_titles,
         native_titles, native_count, out_batch, nullptr, nullptr, -1, out_decision
     );
 }
@@ -1844,7 +1829,7 @@ extern "C" int capy_key_recovery_prepare_teacher(
 extern "C" int capy_key_recovery_rank_with_stats(
     const CapyKeyRecovery *model,
     const char *raw_cstr,
-    int xiaohe_flag,
+    int layout,
     const CapyKeyRecoveryProposals *proposals,
     const char *lead_title,
     const char * const *preview_titles,
@@ -1856,7 +1841,7 @@ extern "C" int capy_key_recovery_rank_with_stats(
     CapyKeyRecoveryDecision *out_decision
 ) {
     return rankImpl(
-        model, raw_cstr, xiaohe_flag, proposals, lead_title, preview_titles,
+        model, raw_cstr, layout, proposals, lead_title, preview_titles,
         native_titles, native_count, nullptr, external_stats, external_unks,
         external_count, out_decision
     );
@@ -1865,7 +1850,7 @@ extern "C" int capy_key_recovery_rank_with_stats(
 extern "C" int capy_key_recovery_rank(
     const CapyKeyRecovery *model,
     const char *raw_cstr,
-    int xiaohe_flag,
+    int layout,
     const CapyKeyRecoveryProposals *proposals,
     const char *lead_title,
     const char * const *preview_titles,
@@ -1874,7 +1859,7 @@ extern "C" int capy_key_recovery_rank(
     CapyKeyRecoveryDecision *out_decision
 ) {
     return rankImpl(
-        model, raw_cstr, xiaohe_flag, proposals, lead_title, preview_titles,
+        model, raw_cstr, layout, proposals, lead_title, preview_titles,
         native_titles, native_count, nullptr, nullptr, nullptr, -1, out_decision
     );
 }
