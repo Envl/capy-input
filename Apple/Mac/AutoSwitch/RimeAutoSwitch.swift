@@ -152,6 +152,16 @@ final class RimeAutoSwitch: NSObject, ObservableObject {
         currentFocus = focus
         let desired = focus.window.flatMap { windowModes[$0] } ?? appModes[focus.bundleID]
         writeTarget(mode: desired)
+        guard let desired, SquirrelMaintenance.isSelected == true,
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == focus.pid else { return }
+        // Supporting Squirrel builds apply this in the live session. Older builds
+        // still pick up the target through the Lua processor.
+        DistributedNotificationCenter.default().postNotificationName(
+            .init("SquirrelToggleASCIIModeNotification"),
+            object: desired == .english ? "ascii" : "nascii",
+            userInfo: nil,
+            deliverImmediately: true
+        )
     }
 
     private func handleAppTerminated(_ pid: pid_t) {
