@@ -98,7 +98,8 @@ static BOOL processInUse = NO;
         NSString *path = [user stringByAppendingPathComponent:name];
         NSString *source = [shared stringByAppendingPathComponent:name];
         NSString *old = [fs destinationOfSymbolicLinkAtPath:path error:NULL];
-        if (old && [previous containsObject:name] && (![wanted containsObject:name] || ![source isEqual:old])) {
+        BOOL staleLink = old && ![source isEqual:old] && ([previous containsObject:name] || ![fs fileExistsAtPath:path]);
+        if (old && (([previous containsObject:name] && ![wanted containsObject:name]) || staleLink)) {
             if (![fs removeItemAtPath:path error:NULL]) return nil;
         }
         if (![wanted containsObject:name]) continue;
