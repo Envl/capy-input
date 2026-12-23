@@ -9,7 +9,7 @@ typedef struct CapyUnified CapyUnified;
 typedef struct CapyUniLex CapyUniLex;
 typedef struct CapyUniBias CapyUniBias;
 typedef int (*CapyUniCancelled)(void *userdata);
-enum { CapyUniFormatVersion = 2 };
+enum { CapyUniFormatVersion = 2, CapyUniFormatVersionMoE = 3 };
 
 typedef struct CapyContextTeacherStats {
     float avg;
