@@ -1,10 +1,15 @@
 import AppKit
 import Carbon
+import os
 
 @MainActor
 final class ScreenWordSuggestions: NSObject, ObservableObject {
     static let shared = ScreenWordSuggestions()
 
+    private static let logger = Logger(
+        subsystem: Bundle.main.bundleIdentifier ?? "com.capyinput.companion",
+        category: "ScreenWordSuggestions"
+    )
     private static let preference = "screenWordSuggestions"
     private static let standaloneID = "local.rime.screenwords"
     private let cacheDirectory = FileManager.default.homeDirectoryForCurrentUser
@@ -103,7 +108,10 @@ final class ScreenWordSuggestions: NSObject, ObservableObject {
         cache?.clear()
     }
 
-    @objc private func sessionResumed() { sessionActive = true }
+    @objc private func sessionResumed() {
+        sessionActive = true
+        if monitor != nil { Recognition.prepare() }
+    }
 
     @objc private func focusChanged() {
         monitor?.reset()
@@ -146,7 +154,13 @@ final class ScreenWordSuggestions: NSObject, ObservableObject {
             catch { self.fail(error) }
         }, status: { [weak self] count, error in
             guard let self, self.session == id, count == 0, let error else { return }
-            self.fail(error)
+            if !CGPreflightScreenCaptureAccess() {
+                self.needsPermission = true
+                self.disarm()
+            } else {
+                Self.logger.error("Screen capture stopped with error: \(error.localizedDescription, privacy: .public)")
+                self.endComposition(keepingSnapshot: false)
+            }
         })
         reader = capture
         do { try cache?.heartbeat() } catch { fail(error); return }

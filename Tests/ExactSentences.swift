@@ -40,6 +40,47 @@ enum ExactSentences {
         precondition(partial == ([], target))
         let oldFilter = decoder.candidates(raw: raw, xiaohe: true, before: "", nativeTitles: [target], coverage: "")
         precondition(oldFilter == ([], ""))
-        print("Mac exact sentence checks passed")
+
+        // Counterfactual 1-edit rescue: adjacent transposition & fat-finger double-tap
+        // when Rime has no exact full-span match.
+        let transposed = decoder.candidates(
+            raw: "zuixinzhezhangtuhaobnag", xiaohe: false, before: "",
+            nativeTitles: ["最新"], coverage: "0"
+        )
+        precondition(transposed == ([], target), "Expected transposition rescue to recover \(target), got \(transposed)")
+
+        let doubleTap = decoder.candidates(
+            raw: "zuixinzhezhangtuhaobangg", xiaohe: false, before: "",
+            nativeTitles: ["最新"], coverage: "0"
+        )
+        precondition(doubleTap == ([], target), "Expected double-tap rescue to recover \(target), got \(doubleTap)")
+
+        let shortTranspose = decoder.candidates(
+            raw: "womne", xiaohe: false, before: "",
+            nativeTitles: ["我"], coverage: "0"
+        )
+        precondition(shortTranspose == ([], "我们"), "Expected womne -> 我们, got \(shortTranspose)")
+
+        let greetingTranspose = decoder.candidates(
+            raw: "nihoa", xiaohe: false, before: "",
+            nativeTitles: ["你"], coverage: "0"
+        )
+        precondition(greetingTranspose == ([], "你好"), "Expected nihoa -> 你好, got \(greetingTranspose)")
+
+        let collidedTranspose = decoder.candidates(
+            raw: "jintina", xiaohe: false, before: "",
+            nativeTitles: ["今"], coverage: "0"
+        )
+        precondition(collidedTranspose == ([], "今天"), "Expected jintina -> 今天, got \(collidedTranspose)")
+
+        // Mode 3 mixed-abbreviation sentence decoding when exact Mode 0 does not accept raw.
+        let mixedAbbr = decoder.candidates(
+            raw: "jtwmquchifan", xiaohe: false, before: "",
+            nativeTitles: ["今天"], coverage: "0"
+        )
+        precondition(mixedAbbr.nativeRanks.isEmpty && !mixedAbbr.sentence.isEmpty,
+                     "Expected Mode 3 abbreviation decode for jtwmquchifan, got \(mixedAbbr)")
+
+        print("Mac exact sentence checks passed (mixedAbbr=\(mixedAbbr.sentence))")
     }
 }

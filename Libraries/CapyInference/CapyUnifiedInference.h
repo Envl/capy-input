@@ -43,7 +43,8 @@ enum {
     CAPY_P2H_MODE_NOISY_FULL  = 4,
     CAPY_P2H_MODE_NOISY_FLYPY = 5,
     CAPY_P2H_MODE_NOISY_T9    = 6,
-    CAPY_P2H_MAX_HYP_LEN      = 32
+    CAPY_P2H_MAX_HYP_LEN      = 32,
+    CAPY_P2H_MAX_BEAM         = 8
 };
 
 typedef struct {
@@ -51,6 +52,14 @@ typedef struct {
     int32_t len;
     float score;
 } CapyP2H1Hypothesis;
+
+typedef struct {
+    int32_t tokens[4];
+    int32_t len;
+    float score;
+    float first_lp;
+    float cont_lp;
+} CapyUniContinuation;
 
 CapyUnified *capy_uni_open(const char *path);
 void capy_uni_close(CapyUnified *model);
@@ -68,6 +77,8 @@ int capy_uni_score_stats(CapyUnified *model, const int32_t *bodies, const int32_
 int capy_uni_score_candidates(CapyUnified *model, const int32_t *bodies, const int32_t *sizes, int batch,
                               int stride, float *output);
 int capy_uni_token_scores(CapyUnified *model, const int32_t *tokens, size_t count, float *output);
+int capy_uni_generate_next(CapyUnified *model, const uint8_t *allowed_mask, int max_steps,
+                           CapyUniContinuation *output, int max_out);
 int capy_uni_step(CapyUnified *model, int depth, int32_t token, float *logits, size_t capacity);
 
 CapyUniLex *capy_uni_lexicon_open(const char *path);
@@ -80,6 +91,8 @@ int capy_uni_matches(const CapyUniLex *lex, int mode, const char *keys, size_t l
                      const int32_t *tokens, size_t count);
 int capy_uni_beam(CapyUnified *model, const CapyUniLex *lex, const CapyUniBias *bias, int mode,
                   const char *keys, size_t length, CapyP2H1Hypothesis output[4]);
+int capy_uni_beam_ex(CapyUnified *model, const CapyUniLex *lex, const CapyUniBias *bias, int mode,
+                     const char *keys, size_t length, CapyP2H1Hypothesis *output, int max_out);
 #ifdef __cplusplus
 }
 #endif

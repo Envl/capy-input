@@ -1,12 +1,20 @@
 import Foundation
 
-/// Single-backbone unified Chinese language model + exact sentence decoder (`CAPYUNI1`) for macOS.
-/// Shares ONE mapped `UnifiedModel.bin` (`~39.4 MB`), ONE `3.51 MB` arena, ONE 64-char warm
-/// document KV cache, and ONE 8 KB BOS-only cache across `NativeContextualTeacher` and
-/// `ExactSentenceDecoder`.
+/// Single-backbone unified Chinese language model + sentence decoder (`CAPYUNI1`) for macOS.
+/// Shares ONE mapped `UnifiedModel.bin`, ONE `3.51 MB` arena, ONE 64-char warm document KV cache,
+/// and ONE 8 KB BOS-only cache across `NativeContextualTeacher` and `ExactSentenceDecoder`.
 final class UnifiedMacModelEngine: @unchecked Sendable {
     static let modelFilename = "UnifiedModel.bin"
     static let selfRerankLMWeight: Float = 0.45
+    static let selfRerankCleanLMWeight: Float = 0.65
+    static let selfRerankFuzzyFullLMWeight: Float = 1.80
+
+    /// Optional user-installed upgraded checkpoint (e.g., MoE v4) outside the app bundle.
+    static var userOverrideModelURL: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/CapyCompanion/Models", isDirectory: true)
+            .appendingPathComponent(modelFilename)
+    }
 
     private static let poolLock = NSLock()
     private static var pool: [String: UnifiedMacModelEngine] = [:]
@@ -23,6 +31,7 @@ final class UnifiedMacModelEngine: @unchecked Sendable {
 
     static func hasUnifiedAsset(in folder: URL) -> Bool {
         FileManager.default.fileExists(atPath: folder.appendingPathComponent(modelFilename).path)
+            || FileManager.default.fileExists(atPath: userOverrideModelURL.path)
     }
 
     private struct Vocabulary: Decodable {
@@ -32,6 +41,15 @@ final class UnifiedMacModelEngine: @unchecked Sendable {
     private static let keyAlphaBase: Int32 = 4
     private static let keyEOS: Int32 = 38
 
+    private static func modeKeyToken(for mode: Int32) -> Int32? {
+        switch mode {
+        case Int32(CAPY_P2H_MODE_FULL): return 1
+        case Int32(CAPY_P2H_MODE_FLYPY): return 2
+        case Int32(CAPY_P2H_MODE_FULL_ABBR): return 39
+        default: return nil
+        }
+    }
+
     private final class State {
         let model: OpaquePointer
         let lexicon: OpaquePointer
@@ -40,13 +58,21 @@ final class UnifiedMacModelEngine: @unchecked Sendable {
 
         init?(folder: URL) {
             let vocabURL = folder.appendingPathComponent("ContextTeacher.vocab.json")
-            let modelURL = folder.appendingPathComponent(UnifiedMacModelEngine.modelFilename)
+            let bundledModelURL = folder.appendingPathComponent(UnifiedMacModelEngine.modelFilename)
+            let overrideModelURL = UnifiedMacModelEngine.userOverrideModelURL
             let lexURL = folder.appendingPathComponent("PinyinDecoderLexicon.bin")
             guard let bytes = try? Data(contentsOf: vocabURL, options: .mappedIfSafe),
                   bytes.count == 85_613,
                   let list = try? JSONDecoder().decode(Vocabulary.self, from: bytes),
-                  list.tokens.count == 12_288,
-                  let model = capy_uni_open(modelURL.path) else { return nil }
+                  list.tokens.count == 12_288 else { return nil }
+            let openedModel: OpaquePointer?
+            if FileManager.default.fileExists(atPath: overrideModelURL.path),
+               let override = capy_uni_open(overrideModelURL.path) {
+                openedModel = override
+            } else {
+                openedModel = capy_uni_open(bundledModelURL.path)
+            }
+            guard let model = openedModel else { return nil }
             guard let lexicon = capy_uni_lexicon_open(lexURL.path) else {
                 capy_uni_close(model)
                 return nil
@@ -195,29 +221,38 @@ final class UnifiedMacModelEngine: @unchecked Sendable {
             }
         }
 
-        func bestExactSentence(raw: String, mode: Int32, before: String) -> String? {
+        func accepts(raw: String, mode: Int32) -> Bool {
             let bytes = Array(raw.utf8)
-            guard (4...64).contains(bytes.count), mode == 0 || mode == 1 else { return nil }
-            let accepted = raw.withCString { cRaw in
+            guard (2...64).contains(bytes.count),
+                  UnifiedMacModelEngine.modeKeyToken(for: mode) != nil else { return false }
+            return raw.withCString { cRaw in
                 capy_uni_accepts(lexicon, mode, cRaw, bytes.count) == 1
             }
-            guard accepted else { return nil }
+        }
+
+        private func decodeBest(raw: String, mode: Int32, before: String,
+                                rerankLMWeight: Float) -> (title: String, lmAvg: Float)? {
+            let bytes = Array(raw.utf8)
+            guard (4...64).contains(bytes.count),
+                  let modeToken = UnifiedMacModelEngine.modeKeyToken(for: mode) else { return nil }
+            guard accepts(raw: raw, mode: mode) else { return nil }
 
             var wrapped = [Int32]()
             wrapped.reserveCapacity(bytes.count + 2)
-            wrapped.append(mode == 1 ? 2 : 1) // MODE_FLYPY=2, MODE_FULL=1
+            wrapped.append(modeToken)
             for b in bytes {
                 guard (97...122).contains(b) else { return nil }
                 wrapped.append(UnifiedMacModelEngine.keyAlphaBase + Int32(b - 97))
             }
             wrapped.append(UnifiedMacModelEngine.keyEOS)
 
-            var hyps = [CapyP2H1Hypothesis](repeating: CapyP2H1Hypothesis(), count: 4)
+            let beamWidth = Int(CAPY_P2H_MAX_BEAM)
+            var hyps = [CapyP2H1Hypothesis](repeating: CapyP2H1Hypothesis(), count: beamWidth)
             let count: Int32 = withCancellation {
                 guard prefillDoc(before: before),
                       capy_uni_encode(model, wrapped, wrapped.count) == 1 else { return 0 }
                 return raw.withCString { cRaw in
-                    capy_uni_beam(model, lexicon, nil, mode, cRaw, bytes.count, &hyps)
+                    capy_uni_beam_ex(model, lexicon, nil, mode, cRaw, bytes.count, &hyps, Int32(beamWidth))
                 }
             }
             guard count > 0 else { return nil }
@@ -255,9 +290,8 @@ final class UnifiedMacModelEngine: @unchecked Sendable {
                 }
             }
             guard !items.isEmpty else { return nil }
-            if items.count == 1 { return items[0].title }
 
-            // Built-in self-reranking (`beam_score / len + 0.45 * lm_avg`) on the ALREADY-WARM doc KV cache.
+            // Built-in self-reranking (`beam_score / len + w * lm_avg`) on the ALREADY-WARM doc KV cache.
             let stride = items.map { $0.toks.count }.max() ?? 1
             var bodies = [Int32](repeating: 0, count: items.count * stride)
             var sizes = [Int32](repeating: 0, count: items.count)
@@ -271,18 +305,129 @@ final class UnifiedMacModelEngine: @unchecked Sendable {
             let ok = withCancellation {
                 capy_uni_score_candidates(model, bodies, sizes, Int32(items.count), Int32(stride), &lmAvgs) == 1
             }
-            guard ok && lmAvgs.allSatisfy(\.isFinite) else { return items[0].title }
-            let w = UnifiedMacModelEngine.selfRerankLMWeight
+            guard ok && lmAvgs.allSatisfy(\.isFinite) else {
+                return (items[0].title, items[0].beamScore / Float(max(1, items[0].toks.count)))
+            }
             var bestIdx = 0
-            var bestVal = items[0].beamScore / Float(max(1, items[0].toks.count)) + w * lmAvgs[0]
+            var bestVal = items[0].beamScore / Float(max(1, items[0].toks.count)) + rerankLMWeight * lmAvgs[0]
             for i in 1..<items.count {
-                let val = items[i].beamScore / Float(max(1, items[i].toks.count)) + w * lmAvgs[i]
+                let val = items[i].beamScore / Float(max(1, items[i].toks.count)) + rerankLMWeight * lmAvgs[i]
                 if val > bestVal {
                     bestVal = val
                     bestIdx = i
                 }
             }
-            return items[bestIdx].title
+            return (items[bestIdx].title, lmAvgs[bestIdx])
+        }
+
+        func bestExactSentence(raw: String, mode: Int32, before: String) -> String? {
+            guard mode == Int32(CAPY_P2H_MODE_FULL) || mode == Int32(CAPY_P2H_MODE_FLYPY) else { return nil }
+            return decodeBest(
+                raw: raw,
+                mode: mode,
+                before: before,
+                rerankLMWeight: UnifiedMacModelEngine.selfRerankCleanLMWeight
+            )?.title
+        }
+
+        private func lexiconVerifiedEdits(raw: String, mode: Int32, limit: Int = 3) -> [String] {
+            let bytes = Array(raw.utf8)
+            guard (4...64).contains(bytes.count),
+                  mode == Int32(CAPY_P2H_MODE_FULL) || mode == Int32(CAPY_P2H_MODE_FLYPY) else { return [] }
+            var edits = [String]()
+            var seen = Set<String>([raw])
+
+            func consider(_ candidateBytes: [UInt8]) {
+                guard edits.count < limit, candidateBytes.count >= 4 else { return }
+                let candidate = String(decoding: candidateBytes, as: UTF8.self)
+                guard seen.insert(candidate).inserted else { return }
+                if accepts(raw: candidate, mode: mode) {
+                    edits.append(candidate)
+                }
+            }
+
+            // 1. Fat-finger double-tap deletion (Full Pinyin only; Xiaohe syllables have fixed 2-key length).
+            if mode == Int32(CAPY_P2H_MODE_FULL) {
+                for i in 1..<bytes.count where bytes[i] == bytes[i - 1] {
+                    var edited = bytes
+                    edited.remove(at: i)
+                    consider(edited)
+                    if edits.count >= limit { return edits }
+                }
+            }
+
+            // 2. Adjacent-key transposition (e.g. `nihoa` -> `nihao`, `womne` -> `women`).
+            for i in 0..<(bytes.count - 1) where bytes[i] != bytes[i + 1] {
+                var edited = bytes
+                edited.swapAt(i, i + 1)
+                consider(edited)
+                if edits.count >= limit { return edits }
+            }
+            return edits
+        }
+
+        func bestSentenceWithRecovery(raw: String, mode: Int32, before: String,
+                                      allowLowFluencyRescue: Bool = false) -> String? {
+            guard mode == Int32(CAPY_P2H_MODE_FULL) || mode == Int32(CAPY_P2H_MODE_FLYPY) else { return nil }
+            let exactAccepted = accepts(raw: raw, mode: mode)
+            var exactResult: (title: String, lmAvg: Float)?
+            if exactAccepted {
+                exactResult = decodeBest(
+                    raw: raw,
+                    mode: mode,
+                    before: before,
+                    rerankLMWeight: UnifiedMacModelEngine.selfRerankCleanLMWeight
+                )
+                // Zero-regression fast path: fluent exact decodes return immediately (0 ms overhead).
+                if let exact = exactResult, !allowLowFluencyRescue || exact.lmAvg >= -5.8 {
+                    return exact.title
+                }
+            }
+
+            var bestCounterfactual: (title: String, lmAvg: Float)?
+            for edited in lexiconVerifiedEdits(raw: raw, mode: mode, limit: 3) {
+                if let candidate = decodeBest(
+                    raw: edited,
+                    mode: mode,
+                    before: before,
+                    rerankLMWeight: UnifiedMacModelEngine.selfRerankCleanLMWeight
+                ) {
+                    if bestCounterfactual == nil || candidate.lmAvg > bestCounterfactual!.lmAvg {
+                        bestCounterfactual = candidate
+                    }
+                }
+            }
+
+            // If exact decoding succeeded with low fluency (e.g. `womne` -> "我唔呢", `jintina` -> "今提那"),
+            // only override with a 1-edit counterfactual when it wins by a wide fluency margin (+2.5 nats/char).
+            if let exact = exactResult {
+                if let cf = bestCounterfactual, cf.lmAvg >= exact.lmAvg + 2.5 {
+                    return cf.title
+                }
+                return exact.title
+            }
+
+            var abbrResult: (title: String, lmAvg: Float)?
+            if mode == Int32(CAPY_P2H_MODE_FULL),
+               accepts(raw: raw, mode: Int32(CAPY_P2H_MODE_FULL_ABBR)) {
+                abbrResult = decodeBest(
+                    raw: raw,
+                    mode: Int32(CAPY_P2H_MODE_FULL_ABBR),
+                    before: before,
+                    rerankLMWeight: UnifiedMacModelEngine.selfRerankCleanLMWeight
+                )
+            }
+
+            switch (bestCounterfactual, abbrResult) {
+            case let (cf?, abbr?):
+                return (cf.lmAvg + 0.35 >= abbr.lmAvg) ? cf.title : abbr.title
+            case let (cf?, nil):
+                return cf.title
+            case let (nil, abbr?):
+                return abbr.title
+            case (nil, nil):
+                return nil
+            }
         }
     }
 
@@ -363,9 +508,24 @@ final class UnifiedMacModelEngine: @unchecked Sendable {
         return loadLocked()?.preservesNative(title, raw: raw, mode: mode) ?? true
     }
 
+    func accepts(raw: String, mode: Int32) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return loadLocked()?.accepts(raw: raw, mode: mode) ?? false
+    }
+
     func bestExactSentence(raw: String, mode: Int32, before: String) -> String? {
         lock.lock()
         defer { lock.unlock() }
         return loadLocked()?.bestExactSentence(raw: raw, mode: mode, before: before)
+    }
+
+    func bestSentenceWithRecovery(raw: String, mode: Int32, before: String,
+                                  allowLowFluencyRescue: Bool = false) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return loadLocked()?.bestSentenceWithRecovery(
+            raw: raw, mode: mode, before: before, allowLowFluencyRescue: allowLowFluencyRescue
+        )
     }
 }

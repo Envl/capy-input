@@ -29,7 +29,19 @@ final class ExactSentenceDecoder {
             }
         }
         let prefix = ChineseInputContext.paragraphSuffix(before, limit: 64)
-        return (nativeRanks, unified.bestExactSentence(raw: raw, mode: mode, before: prefix) ?? "")
+        let sentence: String
+        if unified.accepts(raw: raw, mode: mode) {
+            sentence = unified.bestSentenceWithRecovery(
+                raw: raw, mode: mode, before: prefix, allowLowFluencyRescue: nativeRanks.isEmpty
+            ) ?? ""
+        } else if nativeRanks.isEmpty {
+            sentence = unified.bestSentenceWithRecovery(
+                raw: raw, mode: mode, before: prefix, allowLowFluencyRescue: false
+            ) ?? ""
+        } else {
+            sentence = ""
+        }
+        return (nativeRanks, sentence)
     }
 
     func isKnownWord(_ title: String) -> Bool {

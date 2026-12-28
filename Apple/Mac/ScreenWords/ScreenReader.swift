@@ -1,11 +1,38 @@
 import AppKit
+import CoreML
 import CoreText
+import os
 import ScreenCaptureKit
 import Vision
 
 enum Recognition {
-    private static let preparation: Void = {
+    private static let logger = Logger(
+        subsystem: Bundle.main.bundleIdentifier ?? "com.capyinput.companion",
+        category: "ScreenReader"
+    )
+    private static let lock = NSLock()
+    private static let cpuDevice: MLComputeDevice? = MLComputeDevice.allComputeDevices.first {
+        if case .cpu = $0 { return true }
+        return false
+    }
+    private static var prepared = false
+    private static var preferCPU = false
+    private static var consecutiveDefaultFailures = 0
+
+    private static var isScreenLocked: Bool {
+        guard let dict = CGSessionCopyCurrentDictionary() as? [String: Any] else { return false }
+        if (dict["CGSSessionScreenIsLocked"] as? Bool) == true { return true }
+        if let onConsole = dict[kCGSessionOnConsoleKey as String] as? Bool, !onConsole { return true }
+        return false
+    }
+
+    static func prepare() {
+        guard !isScreenLocked else { return }
         DispatchQueue.global(qos: .utility).async {
+            lock.lock()
+            let alreadyPrepared = prepared
+            lock.unlock()
+            guard !alreadyPrepared, !isScreenLocked else { return }
             // Initialize Vision's models without capturing the user's screen.
             guard let context = CGContext(data: nil, width: 256, height: 96, bitsPerComponent: 8,
                                           bytesPerRow: 0, space: CGColorSpaceCreateDeviceGray(),
@@ -19,19 +46,54 @@ enum Recognition {
             context.textPosition = CGPoint(x: 8, y: 38)
             CTLineDraw(CTLineCreateWithAttributedString(text), context)
             guard let image = context.makeImage() else { return }
-            _ = try? lines(using: VNImageRequestHandler(cgImage: image))
+            if (try? lines(makeHandler: { VNImageRequestHandler(cgImage: image) })) != nil {
+                lock.lock()
+                prepared = true
+                lock.unlock()
+            }
         }
-    }()
+    }
 
-    static func prepare() { _ = preparation }
+    static func lines(pixelBuffer: CVPixelBuffer) throws -> [String] {
+        try lines(makeHandler: { VNImageRequestHandler(cvPixelBuffer: pixelBuffer) })
+    }
 
-    static func lines(using handler: VNImageRequestHandler) throws -> [String] {
+    private static func lines(makeHandler: () -> VNImageRequestHandler) throws -> [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        if preferCPU, let cpuDevice {
+            return try recognize(using: makeHandler(), computeDevice: cpuDevice)
+        }
+        do {
+            let result = try recognize(using: makeHandler(), computeDevice: nil)
+            consecutiveDefaultFailures = 0
+            return result
+        } catch {
+            // Vision's Neural Engine session can wedge with CRImageReaderError after sleep or lock;
+            // retry on CPU with a fresh handler so CJK accurate recognition keeps working.
+            guard let cpuDevice else { throw error }
+            logger.warning("Vision default recognition failed (\(error.localizedDescription, privacy: .public)); retrying on CPU")
+            let result = try recognize(using: makeHandler(), computeDevice: cpuDevice)
+            consecutiveDefaultFailures += 1
+            if consecutiveDefaultFailures >= 3 {
+                preferCPU = true
+                logger.warning("Switching Vision recognition to CPU after repeated default-device failures")
+            }
+            return result
+        }
+    }
+
+    private static func recognize(using handler: VNImageRequestHandler,
+                                  computeDevice: MLComputeDevice?) throws -> [String] {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.recognitionLanguages = ["zh-Hans", "zh-Hant", "en-US"]
         // Keep Vision on the supported languages. Automatic detection can take
         // longer than the composition that requested the screen words.
         request.automaticallyDetectsLanguage = false
+        if let computeDevice {
+            request.setComputeDevice(computeDevice, for: .main)
+        }
         try handler.perform([request])
         return (request.results ?? []).compactMap { result in
             guard let match = result.topCandidates(1).first, match.confidence >= 0.45 else { return nil }
@@ -42,6 +104,10 @@ enum Recognition {
 
 // Each capture session owns its queue and tokenizer. Drop results from stopped sessions in the UI.
 private final class DisplayReader: NSObject, SCStreamOutput, SCStreamDelegate {
+    private static let logger = Logger(
+        subsystem: Bundle.main.bundleIdentifier ?? "com.capyinput.companion",
+        category: "ScreenReader"
+    )
     private let queue = DispatchQueue(label: "RimeScreenWords.recognition", qos: .utility)
     private let index = WordIndex()
     private var lastLines: [String]?
@@ -60,6 +126,7 @@ private final class DisplayReader: NSObject, SCStreamOutput, SCStreamDelegate {
         let scale = min(CGFloat(filter.pointPixelScale), 3072 / max(1, filter.contentRect.width))
         config.width = max(1, Int(filter.contentRect.width * scale))
         config.height = max(1, Int(filter.contentRect.height * scale))
+        config.pixelFormat = kCVPixelFormatType_32BGRA
         config.minimumFrameInterval = CMTime(value: 1, timescale: 1)
         config.queueDepth = 3
         config.showsCursor = false
@@ -94,8 +161,11 @@ private final class DisplayReader: NSObject, SCStreamOutput, SCStreamDelegate {
         do {
             let lines: [String]
             if status == .complete || status == .started {
-                guard let buffer = sample.imageBuffer else { return }
-                lines = try Recognition.lines(using: VNImageRequestHandler(cvPixelBuffer: buffer))
+                guard let buffer = sample.imageBuffer,
+                      CVPixelBufferGetWidth(buffer) > 0,
+                      CVPixelBufferGetHeight(buffer) > 0
+                else { return }
+                lines = try Recognition.lines(pixelBuffer: buffer)
             } else {
                 lines = []
             }
@@ -104,7 +174,8 @@ private final class DisplayReader: NSObject, SCStreamOutput, SCStreamDelegate {
             let entries = index.entries(lines: lines)
             DispatchQueue.main.async { self.update(entries) }
         } catch {
-            DispatchQueue.main.async { self.failure(error) }
+            // Drop failed OCR frames instead of tearing down capture or disabling the user's setting.
+            Self.logger.error("Screen text recognition failed: \(error.localizedDescription, privacy: .public)")
         }
     }
 }
