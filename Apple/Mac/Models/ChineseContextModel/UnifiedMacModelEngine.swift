@@ -41,6 +41,13 @@ final class UnifiedMacModelEngine: @unchecked Sendable {
     private static let keyAlphaBase: Int32 = 4
     private static let keyEOS: Int32 = 38
 
+    /// Complete Full Pinyin single syllables that are a proper prefix of a longer valid syllable
+    /// (e.g. `huan` -> `huang`), excluded from live single-character promotion.
+    static let extendableFullPinyinSyllables: Set<String> = Set(
+        "a an ba ban ben bi bian bin bo ca can ce cen cha chan che chen chu chua chuan cu da dan de den di dia din du e en fa fan fen fo ga gan ge gen gu gua guan ha han he hen hu hua huan ji jia jian jin ju ka kan ke ken ku kua kuan la lan le len li lia lian lin lo lu lv ma man me men mi min mo na nan ne nen ni nia nian nin nu nv o pa pan pen pi pia pin po qi qia qian qin qu ran re ren ru rua sa san se sen sha shan she shen shu shua shuan su ta tan te ti tu wa wan wen wo xi xia xian xin xu ya yan yi yin yo yu za zan ze zen zha zhan zhe zhen zhu zhua zhuan zu"
+            .split(separator: " ").map(String.init)
+    )
+
     private static func modeKeyToken(for mode: Int32) -> Int32? {
         switch mode {
         case Int32(CAPY_P2H_MODE_FULL): return 1
@@ -53,6 +60,7 @@ final class UnifiedMacModelEngine: @unchecked Sendable {
     private final class State {
         let model: OpaquePointer
         let lexicon: OpaquePointer
+        let grammar: ChineseCollocationGrammar?
         let tokens: [String]
         let ids: [UInt32: Int32]
 
@@ -79,6 +87,8 @@ final class UnifiedMacModelEngine: @unchecked Sendable {
             }
             self.model = model
             self.lexicon = lexicon
+            self.grammar = ChineseCollocationGrammar.defaultMacGrammarURL()
+                .flatMap { ChineseCollocationGrammar(url: $0) }
             self.tokens = list.tokens
             var ids = [UInt32: Int32](minimumCapacity: list.tokens.count)
             for (index, token) in list.tokens.enumerated() where token.unicodeScalars.count == 1 {
@@ -291,7 +301,8 @@ final class UnifiedMacModelEngine: @unchecked Sendable {
             }
             guard !items.isEmpty else { return nil }
 
-            // Built-in self-reranking (`beam_score / len + w * lm_avg`) on the ALREADY-WARM doc KV cache.
+            // Built-in self-reranking (`beam_score / len + w * lm_avg`) + ChineseBeamReranker
+            // on the ALREADY-WARM doc KV cache via tiled `capy_uni_score_stats`.
             let stride = items.map { $0.toks.count }.max() ?? 1
             var bodies = [Int32](repeating: 0, count: items.count * stride)
             var sizes = [Int32](repeating: 0, count: items.count)
@@ -301,23 +312,103 @@ final class UnifiedMacModelEngine: @unchecked Sendable {
                     bodies[row * stride + col] = tid
                 }
             }
-            var lmAvgs = [Float](repeating: 0, count: items.count)
+            var lmStats = [CapyContextTeacherStats](repeating: CapyContextTeacherStats(), count: items.count)
             let ok = withCancellation {
-                capy_uni_score_candidates(model, bodies, sizes, Int32(items.count), Int32(stride), &lmAvgs) == 1
+                capy_uni_score_stats(model, bodies, sizes, Int32(items.count), Int32(stride), &lmStats) == 1
             }
-            guard ok && lmAvgs.allSatisfy(\.isFinite) else {
+            guard ok && lmStats.allSatisfy({ $0.avg.isFinite }) else {
                 return (items[0].title, items[0].beamScore / Float(max(1, items[0].toks.count)))
             }
-            var bestIdx = 0
-            var bestVal = items[0].beamScore / Float(max(1, items[0].toks.count)) + rerankLMWeight * lmAvgs[0]
-            for i in 1..<items.count {
-                let val = items[i].beamScore / Float(max(1, items[i].toks.count)) + rerankLMWeight * lmAvgs[i]
-                if val > bestVal {
-                    bestVal = val
-                    bestIdx = i
+            let baseline = items.indices.map { i in
+                items[i].beamScore / Float(max(1, items[i].toks.count)) + rerankLMWeight * lmStats[i].avg
+            }
+            var finalScores = baseline
+            if items.count > 1,
+               mode == Int32(CAPY_P2H_MODE_FULL) || mode == Int32(CAPY_P2H_MODE_FLYPY) {
+                let candidates = items.indices.map { i in
+                    ChineseBeamReranker.Candidate(
+                        title: items[i].title,
+                        tokens: items[i].toks,
+                        beamScore: items[i].beamScore,
+                        lm: lmStats[i],
+                        hasExactBias: false
+                    )
+                }
+                if let reranked = ChineseBeamReranker.scores(
+                    candidates: candidates,
+                    baseline: baseline,
+                    input: .clean,
+                    grammarFeatures: { [grammar] title in
+                        grammar?.features(title: title, before: before) ?? ChineseCollocationGrammar.noFeatures
+                    }
+                ) {
+                    finalScores = reranked
                 }
             }
-            return (items[bestIdx].title, lmAvgs[bestIdx])
+            let bestIdx = ChineseBeamReranker.order(for: finalScores).first ?? 0
+            return (items[bestIdx].title, lmStats[bestIdx].avg)
+        }
+
+        /// Guarded single-character contextual promotion (matches iOS 2027-01-02 rule):
+        /// both pure-LM and key-conditioned decoder logits must prefer the same slot in 1...2
+        /// by >= 1.0 logit and beat every other exact reading by >= 3.0 in their sum.
+        func singleCharacterWinner(before: String, raw: String, mode: Int32, titles: [String]) -> Int? {
+            let bytes = Array(raw.utf8)
+            guard (2...16).contains(titles.count), !before.isEmpty,
+                  let modeToken = UnifiedMacModelEngine.modeKeyToken(for: mode),
+                  (mode == Int32(CAPY_P2H_MODE_FULL) && (2...6).contains(bytes.count))
+                    || (mode == Int32(CAPY_P2H_MODE_FLYPY) && bytes.count == 2),
+                  bytes.allSatisfy({ (97...122).contains($0) }) else { return nil }
+            if mode == Int32(CAPY_P2H_MODE_FULL),
+               UnifiedMacModelEngine.extendableFullPinyinSyllables.contains(raw) {
+                return nil
+            }
+            var slots = [Int]()
+            var idsToScore = [Int32]()
+            for (slot, title) in titles.enumerated() {
+                guard title.unicodeScalars.count == 1, let scalar = title.unicodeScalars.first,
+                      ChineseInputContext.isHan(scalar), var token = ids[scalar.value], token >= 3,
+                      !idsToScore.contains(token),
+                      raw.withCString({ capy_uni_matches(lexicon, mode, $0, bytes.count, &token, 1) == 1 })
+                else { continue }
+                slots.append(slot)
+                idsToScore.append(token)
+            }
+            guard slots.first == 0, slots.count > 1 else { return nil }
+            let sizes = [Int32](repeating: 1, count: slots.count)
+            var lmScores = [Float](repeating: 0, count: slots.count)
+            let lmOK = withCancellation {
+                prefillDoc(before: before)
+                    && capy_uni_score_candidates(model, idsToScore, sizes, Int32(slots.count), 1, &lmScores) == 1
+            }
+            guard lmOK, lmScores.allSatisfy(\.isFinite),
+                  let best = lmScores.indices.max(by: { lmScores[$0] < lmScores[$1] }),
+                  (1...2).contains(best), lmScores[best] - lmScores[0] >= 1.0 else { return nil }
+
+            var wrapped = [Int32]()
+            wrapped.reserveCapacity(bytes.count + 2)
+            wrapped.append(modeToken)
+            for b in bytes { wrapped.append(UnifiedMacModelEngine.keyAlphaBase + Int32(b - 97)) }
+            wrapped.append(UnifiedMacModelEngine.keyEOS)
+
+            let vocabSize = Int(capy_uni_vocab(model))
+            guard vocabSize >= tokens.count else { return nil }
+            var logits = [Float](repeating: 0, count: vocabSize)
+            let keyOK = withCancellation {
+                prefillDoc(before: before)
+                    && capy_uni_encode(model, wrapped, wrapped.count) == 1
+                    && capy_uni_step(model, 0, Int32(tokens.count), &logits, logits.count) == 1
+            }
+            guard keyOK else { return nil }
+            let keyScores = idsToScore.map { logits[Int($0)] }
+            guard keyScores.allSatisfy(\.isFinite),
+                  keyScores[best] == keyScores.max(),
+                  keyScores[best] - keyScores[0] >= 1.0 else { return nil }
+            let lead = Double(lmScores[best]) + Double(keyScores[best])
+            for i in lmScores.indices where i != best {
+                if lead - (Double(lmScores[i]) + Double(keyScores[i])) < 3.0 { return nil }
+            }
+            return slots[best]
         }
 
         func bestExactSentence(raw: String, mode: Int32, before: String) -> String? {
@@ -527,5 +618,11 @@ final class UnifiedMacModelEngine: @unchecked Sendable {
         return loadLocked()?.bestSentenceWithRecovery(
             raw: raw, mode: mode, before: before, allowLowFluencyRescue: allowLowFluencyRescue
         )
+    }
+
+    func singleCharacterWinner(before: String, raw: String, mode: Int32, titles: [String]) -> Int? {
+        lock.lock()
+        defer { lock.unlock() }
+        return loadLocked()?.singleCharacterWinner(before: before, raw: raw, mode: mode, titles: titles)
     }
 }

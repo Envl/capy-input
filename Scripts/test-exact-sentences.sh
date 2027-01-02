@@ -8,6 +8,9 @@ cat > "$tmp/bridge.h" <<'EOF'
 EOF
 xcrun --sdk macosx swiftc -O -import-objc-header "$tmp/bridge.h" \
   -I Libraries/CapyInference \
+  Apple/Mac/Models/ChineseContextModel/ChineseBeamReranker.swift \
+  Apple/Mac/Models/ChineseContextModel/ChineseCollocationGrammar.swift \
+  Apple/Mac/Models/ChineseContextModel/DoublePinyinConverter.swift \
   Apple/Mac/Models/ChineseContextModel/UnifiedMacModelEngine.swift \
   Apple/Mac/Models/ChineseContextModel/ChineseContextTeacher.swift \
   Apple/Mac/Models/ExactSentenceDecoder.swift Apple/Mac/Models/ChineseContextModel/ChineseInputContext.swift \

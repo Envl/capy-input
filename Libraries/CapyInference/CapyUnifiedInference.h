@@ -87,6 +87,21 @@ CapyUniBias *capy_uni_bias_compile(const CapyP2H1BiasPhrase *entries, int count,
                                    const char *keys, int mode, int flags);
 void capy_uni_bias_free(CapyUniBias *bias);
 int capy_uni_accepts(const CapyUniLex *lex, int mode, const char *keys, size_t length);
+int capy_uni_accepts_short_initials(const CapyUniLex *lex, const char *keys, size_t length);
+int capy_uni_matches_initials(const CapyUniLex *lex, const char *keys, size_t length,
+                             const int32_t *tokens, size_t count);
+typedef struct {
+    int32_t token;
+    uint8_t route, event, start, old_width;
+    char reading[8];
+} CapyFocusCandidate;
+
+// Focus-only mode for the verified Xiaohe preset. Ordinary decoder modes are separate.
+enum { CAPY_FOCUS_MODE_XIAOHE_ALIASES = 0x101 };
+
+int capy_uni_focus_generate(const CapyUniLex *lex, int mode, const char *raw, const char *resolved,
+                            const int32_t *donor, int length, int position, CapyFocusCandidate *out, int capacity,
+                            CapyUniCancelled cancelled, void *userdata);
 int capy_uni_matches(const CapyUniLex *lex, int mode, const char *keys, size_t length,
                      const int32_t *tokens, size_t count);
 int capy_uni_beam(CapyUnified *model, const CapyUniLex *lex, const CapyUniBias *bias, int mode,

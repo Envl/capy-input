@@ -47,17 +47,20 @@ local function load_ipc()
 end
 
 local other_wanxiang_layout = {}
-for _, marker in ipairs({"Ⅱ", "Ⅴ", "Ⅵ", "Ⅶ", "Ⅷ", "Ⅸ", "Ⅹ", "Ⅺ", "Ⅻ"}) do
+for _, marker in ipairs({"Ⅴ", "Ⅶ", "Ⅸ", "Ⅹ", "Ⅺ", "Ⅻ"}) do
   other_wanxiang_layout["xform/" .. marker .. "//"] = true
 end
 
+-- Modes: 0=Full, 1=Flypy, 2=MSPY, 3=ZRM, 4=ABC, 5=PYJJ, 6=ST.
 local function detect_recovery_mode(schema)
   if not schema then return nil end
   local id = (schema.schema_id or ""):lower()
-  if id == "double_pinyin_mspy" then return 2, false end
-  if id:find("flypy", 1, true) then
-    return 1, true
-  end
+  if id == "double_pinyin_mspy" or id:find("mspy", 1, true) then return 2, true end
+  if id:find("flypy", 1, true) then return 1, true end
+  if id == "double_pinyin" or id:find("_zrm", 1, true) then return 3, true end
+  if id == "double_pinyin_abc" or id:find("_abc", 1, true) then return 4, true end
+  if id == "double_pinyin_pyjj" or id:find("pyjj", 1, true) then return 5, true end
+  if id == "double_pinyin_st" or id:find("_st", 1, true) then return 6, true end
   if id:find("wubi", 1, true) or id:find("cangjie", 1, true) or id:find("stroke", 1, true)
       or id:find("bopomofo", 1, true) or id:find("terra", 1, true) or id:find("jyutping", 1, true)
       or id:find("double_pinyin", 1, true) then
@@ -77,7 +80,13 @@ local function detect_recovery_mode(schema)
         if rule == "xform/Ⅲ//" then
           return 1, true
         elseif rule == "xform/Ⅳ//" then
-          return 2, false
+          return 2, true
+        elseif rule == "xform/Ⅱ//" then
+          return 3, true
+        elseif rule == "xform/Ⅵ//" then
+          return 4, true
+        elseif rule == "xform/Ⅷ//" then
+          return 5, true
         elseif rule == "xform/Ⅰ//" then
           return 0, true
         elseif other_wanxiang_layout[rule] then
@@ -347,11 +356,13 @@ function M.func(input, env)
   end
   local mode = env.recovery_mode
   local microsoft = mode == 2
-  local can_recover = rec_on and mode ~= nil and env.script_translator ~= nil
+  local uses_semicolon = mode == 2 or mode == 6
+  local extended_eval = mode ~= nil and mode >= 2
+  local can_recover = rec_on and mode ~= nil and mode <= 2 and env.script_translator ~= nil
       and #raw >= 3 and #raw <= 64 and raw:match(microsoft and "^[a-z;]+$" or "^[a-z]+$") ~= nil
 
   local want_sentence = env.sentence_mode and #raw >= 4 and #raw <= 64
-      and raw:match("^[a-z]+$") and (mode == 0 or #raw % 2 == 0)
+      and raw:match(uses_semicolon and "^[a-z;]+$" or "^[a-z]+$") and (mode == 0 or #raw % 2 == 0)
   local before = ctx_on and collect_before(env, ctx, seg) or ""
 
   -- Buffer only the leading window of candidates; stream the tail lazily.
@@ -412,7 +423,7 @@ function M.func(input, env)
   end
   local eval_before = (want_context or want_sentence) and before or ""
   local eval_req = table.concat({
-    microsoft and "E2" or "E",
+    extended_eval and "E2" or "E",
     tostring(mode or 0),
     sanitize(raw),
     sanitize(eval_before),

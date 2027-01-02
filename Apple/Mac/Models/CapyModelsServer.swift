@@ -94,7 +94,9 @@ actor CapyModelsEngine {
     }
 
     private func handleEvaluate(fields: [Substring]) async -> String {
-        guard fields.count >= 5, let layout = ChineseKeyRecovery.Layout(field: fields[1]) else { return "OK\t0\t\t\t" }
+        guard fields.count >= 5, let modeRaw = Int32(fields[1]), (0...6).contains(modeRaw) else { return "OK\t0\t\t\t" }
+        let layout = ChineseKeyRecovery.Layout(rawValue: modeRaw)
+        let doublePinyin = DoublePinyinConverter.Scheme(rawValue: modeRaw)
         let raw = String(fields[2])
         let rawBefore = String(fields[3])
         let nativeTitles = fields[4].isEmpty
@@ -103,9 +105,8 @@ actor CapyModelsEngine {
         let previewField = fields.count >= 6 ? fields[5] : Substring("")
 
         // The optional coverage mask comes from the Rime segment. Older filters omit it.
-        let sentenceDecoder = layout == .microsoft ? nil : decoder
-        let exact = sentenceDecoder?.candidates(
-            raw: raw, xiaohe: layout == .xiaohe, before: rawBefore,
+        let exact = decoder?.candidates(
+            raw: raw, doublePinyin: doublePinyin, before: rawBefore,
             nativeTitles: nativeTitles, coverage: fields.count >= 7 ? fields[6] : ""
         ) ?? (nativeRanks: [], sentence: "")
 
@@ -113,7 +114,7 @@ actor CapyModelsEngine {
         var promotedRecoveryCode = ""
         var extraEntries: [String] = []
 
-        if typoRecoveryEnabled, !previewField.isEmpty,
+        if typoRecoveryEnabled, let layout, !previewField.isEmpty,
            let proposals = await cachedProposals(raw: raw, layout: layout),
            !proposals.codes.isEmpty {
             var previewsByCode: [String: [String]] = [:]
@@ -155,7 +156,13 @@ actor CapyModelsEngine {
             if !before.isEmpty {
                 let offers = Self.contextOffers(from: nativeTitles)
                 if nativeRanks.isEmpty && exact.sentence.isEmpty {
-                    if let winner = await teacher.promotedIndex(before: before, offers: offers) {
+                    if nativeTitles.first?.unicodeScalars.count == 1, let decoder {
+                        if let winner = decoder.singleCharacterWinner(
+                            before: before, raw: raw, doublePinyin: doublePinyin, nativeTitles: nativeTitles
+                        ) {
+                            promotedNativeOneBased = winner + 1
+                        }
+                    } else if let winner = await teacher.promotedIndex(before: before, offers: offers) {
                         promotedNativeOneBased = winner + 1
                     }
                 } else if fields.count >= 8 {

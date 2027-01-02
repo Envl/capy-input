@@ -81,6 +81,33 @@ enum ExactSentences {
         precondition(mixedAbbr.nativeRanks.isEmpty && !mixedAbbr.sentence.isEmpty,
                      "Expected Mode 3 abbreviation decode for jtwmquchifan, got \(mixedAbbr)")
 
-        print("Mac exact sentence checks passed (mixedAbbr=\(mixedAbbr.sentence))")
+        // Alternate Double-Pinyin layouts (ZRM, MSPY with `;`, ABC, PYJJ, ST with `;`) map cleanly to Flypy.
+        for (scheme, code, expected) in [
+            (DoublePinyinConverter.Scheme.mspy, "m;tm", "明天"),
+            (.zrm, "jntm", "今天"),
+            (.abc, "jctw", "今天"),
+            (.pyjj, "mqtj", "明天"),
+            (.st, "m;tj", "明天"),
+        ] {
+            let decoded = decoder.candidates(
+                raw: code, doublePinyin: scheme, before: "",
+                nativeTitles: [expected], coverage: "0"
+            )
+            precondition(decoded.sentence == expected, "Expected \(scheme) \(code) -> \(expected), got \(decoded)")
+        }
+
+        // Guarded single-character promotion: promotes exact context-backed single Han,
+        // rejects extendable unfinished Full Pinyin prefixes (`huan` -> `huang`).
+        let singleWin = decoder.singleCharacterWinner(
+            before: "猜猜我是", raw: "shui", doublePinyin: nil, nativeTitles: ["说", "谁", "水", "睡"]
+        )
+        precondition(singleWin == 1, "Expected 猜猜我是 + shui -> 谁 (slot 1), got \(String(describing: singleWin))")
+
+        let extendableGuard = decoder.singleCharacterWinner(
+            before: "我们一起去", raw: "huan", doublePinyin: nil, nativeTitles: ["换", "还", "欢"]
+        )
+        precondition(extendableGuard == nil, "Expected extendable prefix 'huan' to be guarded, got \(String(describing: extendableGuard))")
+
+        print("Mac exact sentence checks passed (mixedAbbr=\(mixedAbbr.sentence), singleWin=\(singleWin!))")
     }
 }
